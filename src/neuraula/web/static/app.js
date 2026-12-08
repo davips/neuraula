@@ -257,13 +257,13 @@ function renderGraph() {
           : `<span>${count} N</span>`;
 
       el.innerHTML = `
-        <div class="node-header type-${node.type}">
+        <div class="layer-top-tag">
           <span>${node.label || def.label}</span>
           <button class="node-delete" title="Delete layer">&times;</button>
         </div>
         <div class="layer-neurons">${dotsHtml}${extraHtml}</div>
-        <div class="layer-footer">
-          <span>${node.type === "input_layer" ? "features" : node.params?.activation || "tanh"}</span>
+        <div class="layer-bottom-tag">
+          <span>${node.type === "input_layer" ? "in" : node.params?.activation || "tanh"}</span>
           ${stepperHtml}
         </div>
       `;
@@ -272,11 +272,11 @@ function renderGraph() {
       const p = node.params || {};
       const sub =
         node.type === "kohonen_grid"
-          ? `${p.rows || 8}×${p.cols || 8} · ${p.neighborhood || "gaussian"}`
-          : `${(p.rows || 5) * (p.cols || 5)} neurons · Hebbian`;
+          ? `${p.rows || 8}×${p.cols || 8}`
+          : `${(p.rows || 5) * (p.cols || 5)}N`;
       el.innerHTML = `
         <div class="node-header type-${node.type}">
-          <span>${node.label || def.label}</span>
+          <span>${node.type === "kohonen_grid" ? "SOM" : "Hopfield"}</span>
           <button class="node-delete" title="Delete node">&times;</button>
         </div>
         <div class="node-body">
