@@ -1,0 +1,25 @@
+[tool.poetry]
+name = "neuraula"
+version = "0.1.0"
+description = "Interactive visual node-graph studio and educational library for classical neural networks (MLP, Kohonen SOM, Hopfield)."
+authors = ["DPS <dps@uel.br>"]
+readme = "README.md"
+packages = [{ include = "neuraula", from = "src" }]
+
+[tool.poetry.dependencies]
+python = "^3.10"
+numpy = "^1.23"
+fastapi = "^0.110"
+uvicorn = "^0.27"
+pydantic = "^2.6"
+
+[tool.poetry.dev-dependencies]
+pytest = "^8.0"
+httpx = "^0.27"
+
+[tool.poetry.scripts]
+neuraula = "neuraula.cli:main"
+
+[build-system]
+requires = ["poetry-core>=1.0.0"]
+build-backend = "poetry.core.masonry.api"

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeurAula — Visual Neural Network Studio</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <h1>NeurAula</h1>
+      <span class="brand-sub">Visual Node-Graph Studio</span>
+    </div>
+
+    <div class="toolbar-group">
+      <label class="preset-label" for="preset-select">Preset</label>
+      <select id="preset-select" title="Load a starter neural network graph"></select>
+      <button id="btn-clear" class="btn btn-ghost" title="Clear canvas">Clear</button>
+    </div>
+
+    <div class="toolbar-group">
+      <button id="btn-build" class="btn btn-primary">Build Graph</button>
+      <button id="btn-step" class="btn btn-secondary" disabled>Step</button>
+      <button id="btn-play" class="btn btn-accent" disabled>Train</button>
+      <button id="btn-reset" class="btn btn-ghost" disabled>Reset</button>
+    </div>
+
+    <div id="status-badge" class="status-badge">Ready</div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Palette -->
+    <aside class="palette">
+      <div class="panel-header">Blocks</div>
+      <p class="palette-hint">Click a block to add it to the canvas. Drag from ● out to ● in to connect.</p>
+
+      <div class="palette-section">
+        <div class="section-label">Data Sources</div>
+        <button class="palette-item" data-add-node="dataset">
+          <span class="pill pill-data">DATA</span> Dataset
+        </button>
+        <button class="palette-item" data-add-node="pattern_bank">
+          <span class="pill pill-data">PAT</span> Pattern Bank (5×5)
+        </button>
+      </div>
+
+      <div class="palette-section">
+        <div class="section-label">Common Building Block</div>
+        <button class="palette-item" data-add-node="neuron">
+          <span class="pill pill-mlp">NEU</span> Single Neuron
+        </button>
+      </div>
+
+      <div class="palette-section">
+        <div class="section-label">MLP Layers</div>
+        <button class="palette-item" data-add-node="input_layer">
+          <span class="pill pill-mlp">IN</span> Input Layer
+        </button>
+        <button class="palette-item" data-add-node="dense_layer">
+          <span class="pill pill-mlp">FC</span> Dense Layer
+        </button>
+        <button class="palette-item" data-add-node="output_layer">
+          <span class="pill pill-mlp">OUT</span> Output Layer
+        </button>
+      </div>
+
+      <div class="palette-section">
+        <div class="section-label">Unsupervised &amp; Recurrent</div>
+        <button class="palette-item" data-add-node="kohonen_grid">
+          <span class="pill pill-som">SOM</span> Kohonen Grid
+        </button>
+        <button class="palette-item" data-add-node="hopfield_memory">
+          <span class="pill pill-hop">HOP</span> Hopfield Memory
+        </button>
+      </div>
+
+      <div class="palette-section">
+        <div class="section-label">Inspection</div>
+        <button class="palette-item" data-add-node="visualizer">
+          <span class="pill pill-vis">VIS</span> Visualizer
+        </button>
+      </div>
+
+      <div class="panel-header inspector-title">Node Inspector</div>
+      <div id="inspector" class="inspector">
+        <p class="muted">Select a node on the canvas to edit its parameters.</p>
+      </div>
+    </aside>
+
+    <!-- Center Visual Node-Graph Canvas -->
+    <section class="canvas-pane">
+      <div id="error-banner" class="error-banner hidden"></div>
+      <div id="graph-canvas" class="graph-canvas">
+        <svg id="edge-layer" class="edge-layer">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+            </marker>
+            <marker id="arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+            </marker>
+          </defs>
+        </svg>
+        <div id="node-layer" class="node-layer"></div>
+      </div>
+      <div class="canvas-footer">
+        <span>Drag nodes to arrange · Drag from right port to left port to wire · Click an edge to remove it</span>
+      </div>
+    </section>
+
+    <!-- Right Live Visualization Lab -->
+    <aside class="viz-pane">
+      <div class="panel-header">
+        <span>Live Visualization</span>
+        <span id="viz-kind-tag" class="kind-tag">—</span>
+      </div>
+
+      <div id="metrics-bar" class="metrics-bar"></div>
+
+      <div id="viz-content" class="viz-content">
+        <div class="empty-viz">
+          Click <strong>Build Graph</strong> to compile the node graph and launch live visualizations.
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
