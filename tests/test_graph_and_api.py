@@ -47,6 +47,28 @@ def test_individual_neuron_graph_compiles_and_trains() -> None:
     assert state["model"]["epoch"] == 20
 
 
+def test_mixed_layer_to_neuron_fanin_compiles_and_trains() -> None:
+    spec = GraphSpec(
+        name="Layer to Neuron Fan-In",
+        nodes=[
+            NodeSpec(id="ds", type="dataset", params={"dataset": "xor", "n_samples": 80}),
+            NodeSpec(id="in1", type="input_layer", params={"units": 2}),
+            NodeSpec(id="h1", type="dense_layer", params={"units": 5, "activation": "tanh"}),
+            NodeSpec(id="out1", type="neuron", params={"activation": "sigmoid"}),
+        ],
+        edges=[
+            EdgeSpec(id="e1", source="ds", target="in1"),
+            EdgeSpec(id="e2", source="in1", target="h1"),
+            EdgeSpec(id="e3", source="h1", target="out1"),
+        ],
+    )
+    session = compile_graph(spec)
+    assert session.kind == "mlp"
+    state = session.train(epochs=30)
+    assert state["model"]["layer_sizes"] == [2, 5, 1]
+    assert state["model"]["epoch"] == 30
+
+
 def test_cycle_detection_raises_compilation_error() -> None:
     spec = GraphSpec(
         name="Cyclic",

@@ -8,7 +8,7 @@ const state = {
   sessionData: null,
   isPlaying: false,
   playTimer: null,
-  wiringFrom: null, // nodeId when dragging a wire
+  wiringFrom: null,
   draftPathEl: null,
   nodeCounter: 1,
 };
@@ -70,6 +70,8 @@ const NODE_DEFAULTS = {
   },
 };
 
+const MAX_SHOWN_NEURONS = 8;
+
 // DOM refs
 const presetSelect = document.getElementById("preset-select");
 const btnClear = document.getElementById("btn-clear");
@@ -128,32 +130,88 @@ async function api(url, method = "GET", body = null) {
   return data;
 }
 
+function isLayerType(type) {
+  return type === "input_layer" || type === "dense_layer" || type === "output_layer";
+}
+
+function getLayerUnitCount(node) {
+  if (node.type === "input_layer") return node.params?.units ?? 2;
+  if (node.type === "output_layer") return node.params?.units ?? 1;
+  if (node.type === "dense_layer") return node.params?.units ?? 6;
+  if (node.type === "neuron") return 1;
+  return 0;
+}
+
+// Compute live neuron activation color if session is active
+function activationStyle(val) {
+  if (val == null || Number.isNaN(val)) return "";
+  const norm = Math.max(0, Math.min(1, (val + 1) / 2));
+  const r = Math.round(30 + 25 * norm);
+  const g = Math.round(70 + 150 * norm);
+  const b = Math.round(145 + 100 * norm);
+  return `background: rgb(${r}, ${g}, ${b}); box-shadow: 0 0 10px rgba(${r}, ${g}, ${b}, 0.7);`;
+}
+
 // ---------- Graph Rendering & Interaction ----------
 
-function nodeSummary(node) {
-  const p = node.params || {};
-  switch (node.type) {
-    case "dataset":
-      return `<strong>${p.dataset || "xor"}</strong> · ${p.n_samples || 120} pts`;
-    case "pattern_bank":
-      return `Patterns: <strong>${(p.patterns || []).join(", ") || "none"}</strong>`;
-    case "neuron":
-      return `<strong>1</strong> neuron · ${p.activation || "tanh"}`;
-    case "input_layer":
-      return `<strong>${p.units || 2}</strong> features`;
-    case "dense_layer":
-      return `<strong>${p.units || 6}</strong> units · ${p.activation || "tanh"}`;
-    case "output_layer":
-      return `<strong>${p.units || 1}</strong> out · ${p.activation || "sigmoid"}<br/>lr=${p.learning_rate ?? 0.4}`;
-    case "kohonen_grid":
-      return `<strong>${p.rows || 8}×${p.cols || 8}</strong> · ${p.neighborhood || "gaussian"}<br/>lr=${p.learning_rate ?? 0.5}`;
-    case "hopfield_memory":
-      return `<strong>${(p.rows || 5) * (p.cols || 5)}</strong> neurons (${p.rows || 5}×${p.cols || 5})<br/>Hebbian · E(s)`;
-    case "visualizer":
-      return `Live plots &amp; state`;
-    default:
-      return "";
+function renderMiniGrid(node) {
+  if (node.type === "kohonen_grid") {
+    const m = state.sessionData?.kind === "kohonen" ? state.sessionData.model : null;
+    const rows = m ? Math.min(5, m.rows) : 5;
+    const cols = m ? Math.min(5, m.cols) : 5;
+    let cells = "";
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        let color = `hsl(${(r * 40 + c * 25) % 360}, 65%, 45%)`;
+        if (m && m.weights && m.input_dim >= 3) {
+          const [rv, gv, bv] = m.weights[r][c];
+          color = `rgb(${Math.round(rv * 255)}, ${Math.round(gv * 255)}, ${Math.round(bv * 255)})`;
+        } else if (m && m.u_matrix) {
+          const u = m.u_matrix[r][c];
+          color = `rgb(${Math.round(40 + u * 210)}, ${Math.round(70 + u * 120)}, ${Math.round(140 - u * 70)})`;
+        }
+        cells += `<div class="mini-cell" style="background:${color}"></div>`;
+      }
+    }
+    return `<div class="mini-lattice" style="grid-template-columns:repeat(${cols},1fr)">${cells}</div>`;
   }
+
+  if (node.type === "hopfield_memory") {
+    const m = state.sessionData?.kind === "hopfield" ? state.sessionData.model : null;
+    const st = m ? m.state : Array.from({ length: 25 }, (_, i) => (i % 2 === 0 ? 1 : -1));
+    const cells = st
+      .slice(0, 25)
+      .map((v) => `<div class="mini-cell" style="background:${v > 0 ? "#38bdf8" : "#111c33"}"></div>`)
+      .join("");
+    return `<div class="mini-lattice" style="grid-template-columns:repeat(5,1fr)">${cells}</div>`;
+  }
+  return "";
+}
+
+function getLayerIndexInMlp(nodeId) {
+  if (state.sessionData?.kind !== "mlp") return -1;
+  // Map layer/neuron nodes by topological order from dataset
+  const ds = state.graph.nodes.find((n) => n.type === "dataset");
+  if (!ds) return -1;
+  const depth = { [ds.id]: 0 };
+  const q = [ds.id];
+  const seen = new Set();
+  while (q.length) {
+    const cur = q.shift();
+    if (seen.has(cur)) continue;
+    seen.add(cur);
+    for (const e of state.graph.edges) {
+      if (e.source === cur) {
+        depth[e.target] = Math.max(depth[e.target] || 0, (depth[cur] || 0) + 1);
+        q.push(e.target);
+      }
+    }
+  }
+  const comp = state.graph.nodes.filter(
+    (n) => (isLayerType(n.type) || n.type === "neuron") && depth[n.id] != null
+  );
+  const depths = Array.from(new Set(comp.map((n) => depth[n.id]))).sort((a, b) => a - b);
+  return depths.indexOf(depth[nodeId]);
 }
 
 function renderGraph() {
@@ -162,18 +220,90 @@ function renderGraph() {
   for (const node of state.graph.nodes) {
     const def = NODE_DEFAULTS[node.type] || { hasIn: true, hasOut: true };
     const el = document.createElement("div");
-    el.className = "graph-node" + (node.id === state.selectedNodeId ? " selected" : "");
+    const isSelected = node.id === state.selectedNodeId;
+    const mlpLayerIdx = getLayerIndexInMlp(node.id);
+    const layerActs =
+      mlpLayerIdx >= 0 && state.sessionData?.model?.neuron_activations
+        ? state.sessionData.model.neuron_activations[mlpLayerIdx] || []
+        : [];
+
+    if (node.type === "neuron") {
+      el.className = "graph-node node-soma" + (isSelected ? " selected" : "");
+      const actVal = layerActs[0];
+      const coreStyle = actVal != null ? activationStyle(actVal) : "";
+      el.innerHTML = `
+        <button class="soma-delete" title="Delete neuron">&times;</button>
+        <div class="soma-core" style="${coreStyle}">Σ</div>
+        <div class="soma-act">${node.params?.activation || "tanh"}</div>
+        <div class="soma-caption">${node.label || "Neuron"}</div>
+      `;
+    } else if (isLayerType(node.type)) {
+      el.className = "graph-node node-layer" + (isSelected ? " selected" : "");
+      const count = getLayerUnitCount(node);
+      const shown = Math.min(MAX_SHOWN_NEURONS, count);
+      let dotsHtml = "";
+      for (let i = 0; i < shown; i++) {
+        const aStyle = layerActs[i] != null ? activationStyle(layerActs[i]) : "";
+        dotsHtml += `<div class="neuron-dot-row" data-neuron-idx="${i}"><div class="neuron-dot" style="${aStyle}"></div></div>`;
+      }
+      const extraHtml = count > shown ? `<div class="muted" style="font-size:10px">+${count - shown} more</div>` : "";
+      const stepperHtml =
+        node.type === "dense_layer"
+          ? `<div class="layer-stepper">
+               <button class="mini-btn" data-step-units="-1" title="Remove neuron">−</button>
+               <span>${count}</span>
+               <button class="mini-btn" data-step-units="1" title="Add neuron">+</button>
+             </div>`
+          : `<span>${count} N</span>`;
+
+      el.innerHTML = `
+        <div class="node-header type-${node.type}">
+          <span>${node.label || def.label}</span>
+          <button class="node-delete" title="Delete layer">&times;</button>
+        </div>
+        <div class="layer-neurons">${dotsHtml}${extraHtml}</div>
+        <div class="layer-footer">
+          <span>${node.type === "input_layer" ? "features" : node.params?.activation || "tanh"}</span>
+          ${stepperHtml}
+        </div>
+      `;
+    } else if (node.type === "kohonen_grid" || node.type === "hopfield_memory") {
+      el.className = "graph-node node-grid" + (isSelected ? " selected" : "");
+      const p = node.params || {};
+      const sub =
+        node.type === "kohonen_grid"
+          ? `${p.rows || 8}×${p.cols || 8} · ${p.neighborhood || "gaussian"}`
+          : `${(p.rows || 5) * (p.cols || 5)} neurons · Hebbian`;
+      el.innerHTML = `
+        <div class="node-header type-${node.type}">
+          <span>${node.label || def.label}</span>
+          <button class="node-delete" title="Delete node">&times;</button>
+        </div>
+        <div class="node-body">
+          ${renderMiniGrid(node)}
+          <div style="text-align:center">${sub}</div>
+        </div>
+      `;
+    } else {
+      el.className = "graph-node node-card" + (isSelected ? " selected" : "");
+      const p = node.params || {};
+      let body = "Live plots &amp; state";
+      if (node.type === "dataset") body = `<strong>${p.dataset || "xor"}</strong> · ${p.n_samples || 120} pts`;
+      else if (node.type === "pattern_bank")
+        body = `Patterns: <strong>${(p.patterns || []).join(", ") || "none"}</strong>`;
+
+      el.innerHTML = `
+        <div class="node-header type-${node.type}">
+          <span>${node.label || def.label}</span>
+          <button class="node-delete" title="Delete node">&times;</button>
+        </div>
+        <div class="node-body">${body}</div>
+      `;
+    }
+
     el.style.left = `${node.x}px`;
     el.style.top = `${node.y}px`;
     el.dataset.nodeId = node.id;
-
-    el.innerHTML = `
-      <div class="node-header type-${node.type}">
-        <span>${node.label || def.label}</span>
-        <button class="node-delete" title="Delete node">&times;</button>
-      </div>
-      <div class="node-body">${nodeSummary(node)}</div>
-    `;
 
     if (def.hasIn) {
       const pIn = document.createElement("div");
@@ -192,7 +322,7 @@ function renderGraph() {
     if (def.hasOut) {
       const pOut = document.createElement("div");
       pOut.className = "port port-out";
-      pOut.title = "Drag to connect to another block's input port";
+      pOut.title = "Drag to connect";
       pOut.addEventListener("mousedown", (ev) => {
         ev.stopPropagation();
         startWiring(node.id, ev);
@@ -200,13 +330,33 @@ function renderGraph() {
       el.appendChild(pOut);
     }
 
-    el.querySelector(".node-delete").addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      deleteNode(node.id);
+    const delBtn = el.querySelector(".node-delete, .soma-delete");
+    if (delBtn) {
+      delBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        deleteNode(node.id);
+      });
+    }
+
+    el.querySelectorAll("[data-step-units]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const delta = Number(btn.dataset.stepUnits);
+        node.params.units = Math.max(1, Math.min(24, (node.params.units || 6) + delta));
+        renderGraph();
+        renderInspector();
+      });
     });
 
     el.addEventListener("mousedown", (ev) => {
-      if (ev.target.classList.contains("port") || ev.target.classList.contains("node-delete")) return;
+      if (
+        ev.target.classList.contains("port") ||
+        ev.target.classList.contains("node-delete") ||
+        ev.target.classList.contains("soma-delete") ||
+        ev.target.classList.contains("mini-btn")
+      ) {
+        return;
+      }
       selectNode(node.id);
       startDragNode(node, el, ev);
     });
@@ -221,39 +371,168 @@ function getPortPosition(nodeId, kind) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
   if (!node) return { x: 0, y: 0 };
   const el = nodeLayer.querySelector(`[data-node-id="${nodeId}"]`);
-  const w = el ? el.offsetWidth : 176;
-  const h = el ? el.offsetHeight : 66;
+  const w = el ? el.offsetWidth : 140;
+  const h = el ? el.offsetHeight : 80;
   return {
     x: kind === "out" ? node.x + w : node.x,
     y: node.y + h / 2,
   };
 }
 
+// Return individual neuron anchor positions inside a Layer or Soma node
+function getNeuronAnchors(nodeId, side) {
+  const node = state.graph.nodes.find((n) => n.id === nodeId);
+  if (!node) return [getPortPosition(nodeId, side)];
+  const el = nodeLayer.querySelector(`[data-node-id="${nodeId}"]`);
+  if (!el) return [getPortPosition(nodeId, side)];
+
+  if (isLayerType(node.type)) {
+    const rows = el.querySelectorAll(".neuron-dot-row");
+    if (rows.length > 0) {
+      const anchors = [];
+      const x = side === "out" ? node.x + el.offsetWidth - 8 : node.x + 8;
+      rows.forEach((row) => {
+        const y = node.y + row.offsetTop + row.offsetHeight / 2;
+        anchors.push({ x, y });
+      });
+      return anchors;
+    }
+  }
+  return [getPortPosition(nodeId, side)];
+}
+
 function bezierPath(x1, y1, x2, y2) {
-  const dx = Math.max(48, Math.abs(x2 - x1) * 0.5);
+  const dx = Math.max(46, Math.abs(x2 - x1) * 0.52);
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 
 function renderEdges() {
-  // Keep <defs>
   const defs = edgeLayer.querySelector("defs");
   edgeLayer.innerHTML = "";
   if (defs) edgeLayer.appendChild(defs);
 
+  const mlpWeights = state.sessionData?.kind === "mlp" ? state.sessionData.model.weights : null;
+
   for (const edge of state.graph.edges) {
-    const p1 = getPortPosition(edge.source, "out");
-    const p2 = getPortPosition(edge.target, "in");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", bezierPath(p1.x, p1.y, p2.x, p2.y));
-    path.setAttribute("class", "edge-path");
-    path.setAttribute("marker-end", "url(#arrow)");
-    path.title = "Click to delete connection";
-    path.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
-      renderEdges();
-    });
-    edgeLayer.appendChild(path);
+    const srcNode = state.graph.nodes.find((n) => n.id === edge.source);
+    const dstNode = state.graph.nodes.find((n) => n.id === edge.target);
+    if (!srcNode || !dstNode) continue;
+
+    const srcIsComp = isLayerType(srcNode.type) || srcNode.type === "neuron";
+    const dstIsComp = isLayerType(dstNode.type) || dstNode.type === "neuron";
+
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    g.setAttribute("class", "edge-group");
+
+    const p1Center = getPortPosition(edge.source, "out");
+    const p2Center = getPortPosition(edge.target, "in");
+    const midX = (p1Center.x + p2Center.x) / 2;
+    const midY = (p1Center.y + p2Center.y) / 2;
+
+    if (srcIsComp && dstIsComp) {
+      const srcAnchors = getNeuronAnchors(edge.source, "out");
+      const dstAnchors = getNeuronAnchors(edge.target, "in");
+      const mTotal = getLayerUnitCount(srcNode);
+      const nTotal = getLayerUnitCount(dstNode);
+      const isFanIn = mTotal > 1 && nTotal === 1;
+      const isFanOut = mTotal === 1 && nTotal > 1;
+      const srcLayerIdx = getLayerIndexInMlp(srcNode.id);
+      const wMat = mlpWeights && srcLayerIdx >= 0 && mlpWeights[srcLayerIdx] ? mlpWeights[srcLayerIdx] : null;
+
+      // Subtle envelope for fan-in / fan-out / dense bus
+      if (mTotal * nTotal > 1) {
+        const env = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        env.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
+        env.setAttribute("class", "edge-envelope");
+        g.appendChild(env);
+      }
+
+      // Draw individual synaptic strands (cap at 36 strands for dense meshes)
+      const denseBus = srcAnchors.length * dstAnchors.length > 36;
+      const sList = denseBus ? srcAnchors.filter((_, i) => i % 2 === 0) : srcAnchors;
+      const dList = denseBus ? dstAnchors.filter((_, j) => j % 2 === 0) : dstAnchors;
+
+      sList.forEach((a1, si) => {
+        dList.forEach((a2, di) => {
+          const strand = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          strand.setAttribute("d", bezierPath(a1.x, a1.y, a2.x, a2.y));
+          strand.setAttribute("class", "edge-strand");
+
+          let color = isFanIn ? "#38bdf8" : isFanOut ? "#a78bfa" : "#818cf8";
+          let opacity = denseBus ? 0.28 : isFanIn || isFanOut ? 0.68 : 0.35;
+          let width = isFanIn || isFanOut ? 1.8 : 1.25;
+
+          if (wMat && wMat[si] && wMat[si][di] != null) {
+            const wv = wMat[si][di];
+            const mag = Math.min(1, Math.abs(wv) / 2.5);
+            color = wv >= 0 ? "#34d399" : "#fb7185";
+            opacity = 0.25 + 0.7 * mag;
+            width = 1.0 + 2.2 * mag;
+          }
+
+          strand.setAttribute("stroke", color);
+          strand.setAttribute("stroke-opacity", opacity.toFixed(2));
+          strand.setAttribute("stroke-width", width.toFixed(2));
+          g.appendChild(strand);
+        });
+      });
+
+      // Invisible wide hit area for easy deletion
+      const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      hit.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
+      hit.setAttribute("class", "edge-hit");
+      hit.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
+        renderEdges();
+      });
+      g.appendChild(hit);
+
+      // Clever FC / Fan-in / Fan-out Badge
+      if (mTotal * nTotal > 1) {
+        const labelText = isFanIn
+          ? `FC · ${mTotal}→1`
+          : isFanOut
+            ? `FC · 1→${nTotal}`
+            : `FC · ${mTotal}×${nTotal}`;
+        const bw = labelText.length * 6.2 + 14;
+        const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        badge.setAttribute("class", "edge-badge");
+        badge.innerHTML = `
+          <rect class="edge-badge-bg" x="${midX - bw / 2}" y="${midY - 9}" width="${bw}" height="18" rx="9" />
+          <text class="edge-badge-text" x="${midX}" y="${midY}">${labelText}</text>
+        `;
+        badge.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
+          renderEdges();
+        });
+        g.appendChild(badge);
+      }
+    } else {
+      // Data stream or visualizer edge
+      const strand = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      strand.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
+      strand.setAttribute("class", "edge-strand");
+      strand.setAttribute("stroke", "#2dd4bf");
+      strand.setAttribute("stroke-opacity", "0.7");
+      strand.setAttribute("stroke-width", "2.2");
+      strand.setAttribute("stroke-dasharray", "6 4");
+      strand.setAttribute("marker-end", "url(#arrow)");
+      g.appendChild(strand);
+
+      const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      hit.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
+      hit.setAttribute("class", "edge-hit");
+      hit.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
+        renderEdges();
+      });
+      g.appendChild(hit);
+    }
+
+    edgeLayer.appendChild(g);
   }
 }
 
@@ -414,6 +693,16 @@ function renderInspector() {
           ${["tanh", "sigmoid", "relu", "linear"].map((a) => `<option value="${a}" ${p.activation === a ? "selected" : ""}>${a}</option>`).join("")}
         </select>
       </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Learning Rate</label>
+          <input type="number" id="inp-lr" min="0.005" max="2" step="0.05" value="${p.learning_rate ?? 0.4}" />
+        </div>
+        <div class="field">
+          <label>Momentum</label>
+          <input type="number" id="inp-mom" min="0" max="0.95" step="0.05" value="${p.momentum ?? 0.5}" />
+        </div>
+      </div>
     `;
   } else if (node.type === "dense_layer") {
     fieldsHtml += `
@@ -553,6 +842,7 @@ async function buildGraph() {
     btnPlay.disabled = false;
     btnReset.disabled = false;
     setStatus(`Ready · ${data.kind.toUpperCase()}`, "ok");
+    renderGraph();
     renderVisualization(data);
   } catch (err) {
     showError(err.message);
@@ -575,6 +865,7 @@ async function stepOnce() {
       data = await api(`/api/session/${state.sessionId}/train`, "POST", { epochs });
     }
     state.sessionData = data;
+    renderGraph();
     renderVisualization(data);
   } catch (err) {
     stopPlayback();
@@ -612,6 +903,7 @@ async function resetSession() {
   try {
     const data = await api(`/api/session/${state.sessionId}/reset`, "POST");
     state.sessionData = data;
+    renderGraph();
     renderVisualization(data);
   } catch (err) {
     showError(err.message);
@@ -659,7 +951,6 @@ function drawLineChart(canvas, values, color = "#38bdf8") {
   const span = Math.max(1e-6, maxV - minV);
   const pad = 16;
 
-  // Grid lines
   ctx.strokeStyle = "#1e293b";
   ctx.lineWidth = 1;
   for (let i = 0; i <= 3; i++) {
@@ -730,11 +1021,11 @@ function renderMlpViz(data) {
       const y = db.y_min + fy * (db.y_max - db.y_min);
       const res = await api(`/api/session/${state.sessionId}/predict`, "POST", { inputs: [x, y] });
       state.sessionData = res.state;
+      renderGraph();
       renderMlpViz(res.state);
     });
   }
 
-  // 1. Decision Boundary
   const bCanvas = document.getElementById("mlp-boundary");
   const ctx = bCanvas.getContext("2d");
   const W = bCanvas.width;
@@ -749,7 +1040,6 @@ function renderMlpViz(data) {
     for (let r = 0; r < res; r++) {
       for (let c = 0; c < res; c++) {
         const v = Math.max(0, Math.min(1, db.values[r][c]));
-        // Indigo/blue (0) to emerald/teal (1)
         const R = Math.round(30 * (1 - v) + 16 * v);
         const G = Math.round(58 * (1 - v) + 185 * v);
         const B = Math.round(138 * (1 - v) + 129 * v);
@@ -758,7 +1048,6 @@ function renderMlpViz(data) {
       }
     }
 
-    // Dataset scatter
     const ds = data.dataset;
     if (ds) {
       for (let i = 0; i < ds.X.length; i++) {
@@ -776,7 +1065,6 @@ function renderMlpViz(data) {
     }
   }
 
-  // 2. Live Topology Graph
   const nCanvas = document.getElementById("mlp-net");
   const nctx = nCanvas.getContext("2d");
   nctx.clearRect(0, 0, nCanvas.width, nCanvas.height);
@@ -788,14 +1076,14 @@ function renderMlpViz(data) {
     return Array.from({ length: cnt }, (_, ni) => ({ x, y: yStep * (ni + 1) }));
   });
 
-  // Edges colored by weight
   for (let li = 0; li < m.weights.length; li++) {
     const wMat = m.weights[li];
     for (let i = 0; i < wMat.length; i++) {
       for (let j = 0; j < wMat[i].length; j++) {
         const wv = wMat[i][j];
         const mag = Math.min(1, Math.abs(wv) / 2.5);
-        nctx.strokeStyle = wv >= 0 ? `rgba(52, 211, 153, ${0.15 + 0.75 * mag})` : `rgba(244, 63, 94, ${0.15 + 0.75 * mag})`;
+        nctx.strokeStyle =
+          wv >= 0 ? `rgba(52, 211, 153, ${0.15 + 0.75 * mag})` : `rgba(244, 63, 94, ${0.15 + 0.75 * mag})`;
         nctx.lineWidth = 0.7 + mag * 2.2;
         nctx.beginPath();
         nctx.moveTo(coords[li][i].x, coords[li][i].y);
@@ -805,7 +1093,6 @@ function renderMlpViz(data) {
     }
   }
 
-  // Neurons colored by activation
   for (let li = 0; li < coords.length; li++) {
     const acts = m.neuron_activations[li] || [];
     for (let ni = 0; ni < coords[li].length; ni++) {
@@ -822,7 +1109,6 @@ function renderMlpViz(data) {
     }
   }
 
-  // 3. Loss History
   drawLineChart(document.getElementById("mlp-loss"), m.loss_history, "#818cf8");
 }
 
@@ -860,7 +1146,6 @@ function renderKohonenViz(data) {
     `;
   }
 
-  // 1. SOM Map
   const canvas = document.getElementById("som-map");
   const ctx = canvas.getContext("2d");
   const W = canvas.width;
@@ -886,7 +1171,6 @@ function renderKohonenViz(data) {
       ctx.strokeRect(bc * cw + 1, br * ch + 1, cw - 2, ch - 2);
     }
   } else {
-    // 2D topological mesh over data scatter
     const toScreen = (x, y) => [((x + 1.35) / 2.7) * W, H - ((y + 1.35) / 2.7) * H];
     if (data.dataset?.X) {
       ctx.fillStyle = "rgba(148, 163, 184, 0.45)";
@@ -897,7 +1181,6 @@ function renderKohonenViz(data) {
         ctx.fill();
       }
     }
-    // Grid edges
     ctx.strokeStyle = "#f59e0b";
     ctx.lineWidth = 1.4;
     for (let r = 0; r < m.rows; r++) {
@@ -919,7 +1202,6 @@ function renderKohonenViz(data) {
         }
       }
     }
-    // Prototype nodes
     for (let r = 0; r < m.rows; r++) {
       for (let c = 0; c < m.cols; c++) {
         const [sx, sy] = toScreen(m.weights[r][c][0], m.weights[r][c][1]);
@@ -931,7 +1213,6 @@ function renderKohonenViz(data) {
     }
   }
 
-  // 2. U-Matrix
   const uCanvas = document.getElementById("som-umat");
   const uctx = uCanvas.getContext("2d");
   uctx.clearRect(0, 0, uCanvas.width, uCanvas.height);
@@ -948,7 +1229,6 @@ function renderKohonenViz(data) {
     }
   }
 
-  // 3. QE curve
   drawLineChart(document.getElementById("som-qe"), m.qe_history, "#f59e0b");
 }
 
@@ -990,7 +1270,6 @@ function renderHopfieldViz(data) {
     </div>
   `;
 
-  // Interactive cells
   const gridEl = document.getElementById("hop-grid");
   m.state.forEach((val, idx) => {
     const cell = document.createElement("div");
@@ -1000,12 +1279,12 @@ function renderHopfieldViz(data) {
       next[idx] = next[idx] > 0 ? -1 : 1;
       const updated = await api(`/api/session/${state.sessionId}/hopfield/state`, "POST", { state: next });
       state.sessionData = updated;
+      renderGraph();
       renderHopfieldViz(updated);
     });
     gridEl.appendChild(cell);
   });
 
-  // Stored pattern chips
   const chipsEl = document.getElementById("hop-patterns");
   m.stored_patterns.forEach((p, idx) => {
     const btn = document.createElement("button");
@@ -1014,6 +1293,7 @@ function renderHopfieldViz(data) {
     btn.addEventListener("click", async () => {
       const updated = await api(`/api/session/${state.sessionId}/hopfield/state`, "POST", { pattern_index: idx });
       state.sessionData = updated;
+      renderGraph();
       renderHopfieldViz(updated);
     });
     chipsEl.appendChild(btn);
@@ -1022,16 +1302,19 @@ function renderHopfieldViz(data) {
   document.getElementById("hop-corrupt").addEventListener("click", async () => {
     const updated = await api(`/api/session/${state.sessionId}/hopfield/state`, "POST", { corrupt_noise: 0.25 });
     state.sessionData = updated;
+    renderGraph();
     renderHopfieldViz(updated);
   });
   document.getElementById("hop-async").addEventListener("click", async () => {
     const updated = await api(`/api/session/${state.sessionId}/hopfield/recall`, "POST", { mode: "async", steps: 1 });
     state.sessionData = updated;
+    renderGraph();
     renderHopfieldViz(updated);
   });
   document.getElementById("hop-sync").addEventListener("click", async () => {
     const updated = await api(`/api/session/${state.sessionId}/hopfield/recall`, "POST", { mode: "sync", steps: 1 });
     state.sessionData = updated;
+    renderGraph();
     renderHopfieldViz(updated);
   });
   document.getElementById("hop-recall").addEventListener("click", async () => {
@@ -1040,10 +1323,10 @@ function renderHopfieldViz(data) {
       until_converged: true,
     });
     state.sessionData = updated;
+    renderGraph();
     renderHopfieldViz(updated);
   });
 
-  // Weight matrix heatmap
   const wCanvas = document.getElementById("hop-weights");
   const wctx = wCanvas.getContext("2d");
   const n = m.n_neurons;
@@ -1058,16 +1341,12 @@ function renderHopfieldViz(data) {
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < n; j++) {
       const v = m.weights[i][j] / maxAbs;
-      if (v >= 0) {
-        wctx.fillStyle = `rgba(236, 72, 153, ${0.1 + 0.9 * v})`;
-      } else {
-        wctx.fillStyle = `rgba(56, 189, 248, ${0.1 + 0.9 * Math.abs(v)})`;
-      }
+      if (v >= 0) wctx.fillStyle = `rgba(236, 72, 153, ${0.1 + 0.9 * v})`;
+      else wctx.fillStyle = `rgba(56, 189, 248, ${0.1 + 0.9 * Math.abs(v)})`;
       wctx.fillRect(j * cw, i * ch, Math.ceil(cw), Math.ceil(ch));
     }
   }
 
-  // Energy curve
   drawLineChart(document.getElementById("hop-energy"), m.energy_history, "#ec4899");
 }
 
@@ -1079,6 +1358,7 @@ function loadPreset(presetId) {
   if (!preset) return;
   state.graph = JSON.parse(JSON.stringify(preset.graph));
   state.selectedNodeId = state.graph.nodes[0]?.id || null;
+  state.sessionData = null;
   vizContent.innerHTML = "";
   renderGraph();
   renderInspector();

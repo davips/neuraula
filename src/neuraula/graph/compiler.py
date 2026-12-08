@@ -249,7 +249,7 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
             meta={**meta, "name": spec.name},
         )
 
-    # 3. MLP pipeline (supports both layer blocks and individual Neuron blocks)
+    # 3. MLP pipeline (unified depth-based compilation for Layer and Neuron blocks)
     ds_nodes = [n for n in topo if n.type == "dataset"]
     if not ds_nodes:
         raise GraphCompilationError(
@@ -257,10 +257,8 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         )
     ds_node = ds_nodes[0]
     chain = _reachable_chain(spec, ds_node.id)
-    layer_nodes = [
-        n for n in chain if n.type in ("input_layer", "dense_layer", "output_layer")
-    ]
-    neuron_nodes = [n for n in chain if n.type == "neuron"]
+    mlp_types = ("input_layer", "dense_layer", "output_layer", "neuron")
+    comp_nodes = [n for n in chain if n.type in mlp_types]
 
     ds_name = str(ds_node.params.get("dataset", "xor"))
     if ds_name not in ("xor", "circles", "moons", "linear", "spiral"):
@@ -270,59 +268,58 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
     seed = int(ds_node.params.get("seed", 42))
     X, y = make_mlp_dataset(ds_name, n_samples=n_samples, noise=noise, seed=seed)
 
+    depth: dict[str, int] = {ds_node.id: 0}
+    for node in chain:
+        if node.id == ds_node.id:
+            continue
+        parent_depths = [
+            depth[e.source] for e in spec.edges if e.target == node.id and e.source in depth
+        ]
+        depth[node.id] = (max(parent_depths) + 1) if parent_depths else 1
+
+    grouped: dict[int, list[NodeSpec]] = {}
+    for n in comp_nodes:
+        grouped.setdefault(depth[n.id], []).append(n)
+    sorted_depths = sorted(grouped.keys())
+    if len(sorted_depths) < 2:
+        raise GraphCompilationError(
+            "Connect at least two stages from the Dataset (e.g. Input Layer -> Dense Layer -> Output Layer, or Layer -> Neuron)."
+        )
+
     layer_sizes: list[int] = []
     activations: list[str] = []
     learning_rate = float(ds_node.params.get("learning_rate", 0.35))
     momentum = float(ds_node.params.get("momentum", 0.4))
 
-    if neuron_nodes and len(layer_nodes) < 2:
-        # Group individual Neuron blocks by longest topological depth from dataset
-        depth: dict[str, int] = {ds_node.id: 0}
-        for node in chain:
-            if node.id == ds_node.id:
-                continue
-            parent_depths = [
-                depth[e.source] for e in spec.edges if e.target == node.id and e.source in depth
-            ]
-            depth[node.id] = (max(parent_depths) + 1) if parent_depths else 1
+    for d_idx, d in enumerate(sorted_depths):
+        grp = grouped[d]
+        is_first = d_idx == 0
+        is_last = d_idx == len(sorted_depths) - 1
 
-        grouped: dict[int, list[NodeSpec]] = {}
-        for n in neuron_nodes:
-            grouped.setdefault(depth[n.id], []).append(n)
-        sorted_depths = sorted(grouped.keys())
-        if len(sorted_depths) < 2:
-            raise GraphCompilationError(
-                "Connect at least two depths of Neuron blocks (e.g. input neurons -> hidden/output neurons)."
-            )
-        # First depth is input layer (matches dataset features)
-        layer_sizes.append(X.shape[1])
-        for d in sorted_depths[1:]:
-            grp = grouped[d]
-            layer_sizes.append(len(grp))
-            activations.append(str(grp[0].params.get("activation", "tanh")))
-        # Force final output layer to match target dim (1)
-        layer_sizes[-1] = 1
-        activations[-1] = str(grouped[sorted_depths[-1]][0].params.get("activation", "sigmoid"))
-    else:
-        if len(layer_nodes) < 2:
-            raise GraphCompilationError(
-                "MLP requires at least an Input Layer and an Output Layer (or connected Neuron blocks) from the Dataset."
-            )
-        for idx, node in enumerate(layer_nodes):
-            if idx == 0:
-                units = int(node.params.get("units", X.shape[1]))
-                if node.type == "input_layer":
-                    units = X.shape[1]
-                layer_sizes.append(units)
+        if is_first:
+            if any(n.type == "input_layer" for n in grp):
+                units = X.shape[1]
             else:
-                units = int(node.params.get("units", 1 if node.type == "output_layer" else 6))
-                if node.type == "output_layer":
-                    units = 1
-                    learning_rate = float(node.params.get("learning_rate", learning_rate))
-                    momentum = float(node.params.get("momentum", momentum))
-                layer_sizes.append(units)
-                default_act = "sigmoid" if node.type == "output_layer" else "tanh"
-                activations.append(str(node.params.get("activation", default_act)))
+                units = sum(1 if n.type == "neuron" else int(n.params.get("units", X.shape[1])) for n in grp)
+                if all(n.type == "neuron" for n in grp):
+                    units = X.shape[1]
+            layer_sizes.append(units)
+        else:
+            units = sum(
+                1 if n.type in ("neuron", "output_layer") else int(n.params.get("units", 6))
+                for n in grp
+            )
+            if is_last:
+                units = 1
+            for n in grp:
+                if "learning_rate" in n.params:
+                    learning_rate = float(n.params["learning_rate"])
+                if "momentum" in n.params:
+                    momentum = float(n.params["momentum"])
+            default_act = "sigmoid" if is_last else "tanh"
+            act = str(grp[0].params.get("activation", default_act))
+            layer_sizes.append(units)
+            activations.append(act)
 
     if layer_sizes[0] != X.shape[1]:
         raise GraphCompilationError(
@@ -376,44 +373,43 @@ def get_presets() -> list[dict[str, Any]]:
     return [
         {
             "id": "mlp_xor",
-            "title": "MLP — XOR Classifier",
-            "subtitle": "2 → 6 (tanh) → 1 (sigmoid)",
+            "title": "MLP — XOR (Layers → Neuron)",
+            "subtitle": "Input(2) → Dense(6) → Output Neuron",
             "kind": "mlp",
             "graph": {
-                "name": "MLP XOR Classifier",
+                "name": "MLP XOR (Layers → Neuron)",
                 "nodes": [
                     {
                         "id": "ds1",
                         "type": "dataset",
-                        "label": "Dataset (XOR)",
+                        "label": "XOR Dataset",
                         "x": 40,
-                        "y": 150,
+                        "y": 175,
                         "params": {"dataset": "xor", "n_samples": 120, "noise": 0.08, "seed": 42},
                     },
                     {
                         "id": "in1",
                         "type": "input_layer",
                         "label": "Input Layer",
-                        "x": 260,
-                        "y": 150,
+                        "x": 255,
+                        "y": 145,
                         "params": {"units": 2},
                     },
                     {
                         "id": "h1",
                         "type": "dense_layer",
-                        "label": "Hidden Dense",
-                        "x": 470,
-                        "y": 150,
+                        "label": "Hidden Layer",
+                        "x": 460,
+                        "y": 90,
                         "params": {"units": 6, "activation": "tanh"},
                     },
                     {
                         "id": "out1",
-                        "type": "output_layer",
-                        "label": "Output Layer",
-                        "x": 690,
-                        "y": 150,
+                        "type": "neuron",
+                        "label": "Output Neuron",
+                        "x": 700,
+                        "y": 170,
                         "params": {
-                            "units": 1,
                             "activation": "sigmoid",
                             "learning_rate": 0.45,
                             "momentum": 0.5,

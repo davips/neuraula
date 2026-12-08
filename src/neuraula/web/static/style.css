@@ -1,8 +1,8 @@
 :root {
-  --bg: #0b1120;
-  --panel: #111827;
-  --panel-alt: #162033;
-  --border: #243249;
+  --bg: #070b14;
+  --panel: #0d1322;
+  --panel-alt: #131c31;
+  --border: #1e2b45;
   --text: #e2e8f0;
   --muted: #94a3b8;
   --primary: #3b82f6;
@@ -10,11 +10,10 @@
   --accent: #10b981;
   --accent-hover: #059669;
   --danger: #ef4444;
-  --warn: #f59e0b;
-  --mlp: #6366f1;
-  --som: #f59e0b;
-  --hop: #ec4899;
-  --data: #14b8a6;
+  --mlp: #818cf8;
+  --som: #fbbf24;
+  --hop: #f472b6;
+  --data: #2dd4bf;
   --vis: #38bdf8;
 }
 
@@ -37,7 +36,7 @@ body {
 
 /* Topbar */
 .topbar {
-  height: 56px;
+  height: 54px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -55,11 +54,11 @@ body {
 }
 
 .brand-dot {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: linear-gradient(135deg, #38bdf8, #818cf8);
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.8);
 }
 
 .brand h1 {
@@ -110,55 +109,17 @@ select:focus, input:focus {
   transition: background 0.15s, opacity 0.15s, transform 0.05s;
 }
 
-.btn:active {
-  transform: translateY(1px);
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: var(--primary);
-  color: #fff;
-}
-.btn-primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-}
-
-.btn-accent {
-  background: var(--accent);
-  color: #042f2e;
-}
-.btn-accent:hover:not(:disabled) {
-  background: var(--accent-hover);
-  color: #fff;
-}
-
-.btn-secondary {
-  background: var(--panel-alt);
-  color: var(--text);
-  border-color: var(--border);
-}
-.btn-secondary:hover:not(:disabled) {
-  background: #1e293b;
-}
-
-.btn-ghost {
-  background: transparent;
-  color: var(--muted);
-  border-color: var(--border);
-}
-.btn-ghost:hover:not(:disabled) {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.btn-sm {
-  padding: 4px 8px;
-  font-size: 12px;
-}
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-primary { background: var(--primary); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+.btn-accent { background: var(--accent); color: #042f2e; }
+.btn-accent:hover:not(:disabled) { background: var(--accent-hover); color: #fff; }
+.btn-secondary { background: var(--panel-alt); color: var(--text); border-color: var(--border); }
+.btn-secondary:hover:not(:disabled) { background: #1e293b; }
+.btn-ghost { background: transparent; color: var(--muted); border-color: var(--border); }
+.btn-ghost:hover:not(:disabled) { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+.btn-sm { padding: 4px 8px; font-size: 12px; }
 
 .status-badge {
   font-size: 12px;
@@ -169,22 +130,14 @@ select:focus, input:focus {
   color: var(--muted);
   white-space: nowrap;
 }
-
-.status-badge.ok {
-  color: #34d399;
-  border-color: rgba(52, 211, 153, 0.4);
-}
-
-.status-badge.running {
-  color: #38bdf8;
-  border-color: rgba(56, 189, 248, 0.5);
-}
+.status-badge.ok { color: #34d399; border-color: rgba(52, 211, 153, 0.4); }
+.status-badge.running { color: #38bdf8; border-color: rgba(56, 189, 248, 0.5); }
 
 /* Main 3-column layout */
 .workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: 250px 1fr 390px;
+  grid-template-columns: 248px 1fr 390px;
   min-height: 0;
 }
 
@@ -209,7 +162,7 @@ select:focus, input:focus {
 }
 
 .panel-header {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -232,7 +185,7 @@ select:focus, input:focus {
 }
 
 .section-label {
-  font-size: 11px;
+  font-size: 10.5px;
   color: #64748b;
   font-weight: 600;
   margin-top: 2px;
@@ -252,11 +205,7 @@ select:focus, input:focus {
   text-align: left;
   transition: border-color 0.15s, background 0.15s;
 }
-
-.palette-item:hover {
-  border-color: #475569;
-  background: #1d293f;
-}
+.palette-item:hover { border-color: #475569; background: #1a253d; }
 
 .pill {
   font-size: 10px;
@@ -266,12 +215,11 @@ select:focus, input:focus {
   min-width: 34px;
   text-align: center;
 }
-
-.pill-data { background: rgba(20, 184, 166, 0.2); color: #2dd4bf; }
-.pill-mlp  { background: rgba(99, 102, 241, 0.22); color: #a5b4fc; }
-.pill-som  { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
-.pill-hop  { background: rgba(236, 72, 153, 0.22); color: #f9a8d4; }
-.pill-vis  { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+.pill-data { background: rgba(45, 212, 191, 0.18); color: #2dd4bf; }
+.pill-mlp  { background: rgba(129, 140, 248, 0.2); color: #a5b4fc; }
+.pill-som  { background: rgba(251, 191, 36, 0.2); color: #fcd34d; }
+.pill-hop  { background: rgba(244, 114, 182, 0.2); color: #f9a8d4; }
+.pill-vis  { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
 
 .inspector-title {
   margin-top: 8px;
@@ -286,22 +234,9 @@ select:focus, input:focus {
   font-size: 12.5px;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.field label {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.field-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 11px; color: var(--muted); }
+.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 
 .checkbox-grid {
   display: grid;
@@ -321,10 +256,7 @@ select:focus, input:focus {
   cursor: pointer;
 }
 
-.muted {
-  color: var(--muted);
-  font-size: 12px;
-}
+.muted { color: var(--muted); font-size: 12px; }
 
 /* Center Graph Canvas */
 .canvas-pane {
@@ -333,9 +265,11 @@ select:focus, input:focus {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background-color: #090f1d;
-  background-image: radial-gradient(#1e293b 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-color: #060a13;
+  background-image:
+    radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px),
+    radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.04), transparent 70%);
+  background-size: 22px 22px, 100% 100%;
 }
 
 .error-banner {
@@ -353,10 +287,7 @@ select:focus, input:focus {
   max-width: 85%;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
-
-.hidden {
-  display: none !important;
-}
+.hidden { display: none !important; }
 
 .graph-canvas {
   position: relative;
@@ -369,23 +300,62 @@ select:focus, input:focus {
   inset: 0;
   width: 100%;
   height: 100%;
-  min-width: 1100px;
-  min-height: 650px;
+  min-width: 1150px;
+  min-height: 680px;
   pointer-events: none;
 }
 
-.edge-path {
+.edge-hit {
   fill: none;
-  stroke: #64748b;
-  stroke-width: 2.5;
+  stroke: transparent;
+  stroke-width: 16;
   pointer-events: stroke;
   cursor: pointer;
-  transition: stroke 0.15s;
 }
 
-.edge-path:hover {
+.edge-strand {
+  fill: none;
+  stroke-linecap: round;
+  pointer-events: none;
+  transition: stroke 0.2s, stroke-opacity 0.2s;
+}
+
+.edge-envelope {
+  fill: none;
+  stroke: rgba(56, 189, 248, 0.08);
+  stroke-width: 14;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.edge-group:hover .edge-strand {
+  stroke: #f87171 !important;
+  stroke-opacity: 0.95 !important;
+}
+
+.edge-group:hover .edge-badge-bg {
   stroke: #ef4444;
-  stroke-width: 3.5;
+  fill: #450a0a;
+}
+
+.edge-badge {
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.edge-badge-bg {
+  fill: #0f172a;
+  stroke: #334155;
+  stroke-width: 1.2;
+}
+
+.edge-badge-text {
+  fill: #cbd5e1;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-family: Inter, ui-sans-serif, sans-serif;
+  text-anchor: middle;
+  dominant-baseline: central;
 }
 
 .edge-draft {
@@ -398,107 +368,260 @@ select:focus, input:focus {
 .node-layer {
   position: absolute;
   inset: 0;
-  min-width: 1100px;
-  min-height: 650px;
+  min-width: 1150px;
+  min-height: 680px;
 }
 
+/* Base Node */
 .graph-node {
   position: absolute;
-  width: 176px;
-  background: #131c31;
-  border: 1.5px solid #2b3c58;
-  border-radius: 10px;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+  background: rgba(15, 23, 42, 0.92);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid #263552;
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
   cursor: grab;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
-
-.graph-node:active {
-  cursor: grabbing;
-}
-
+.graph-node:active { cursor: grabbing; }
 .graph-node.selected {
   border-color: #38bdf8;
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25), 0 10px 26px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25), 0 12px 30px rgba(0, 0, 0, 0.6);
+}
+
+/* Compact Card Nodes (Dataset, Pattern Bank, Visualizer) */
+.graph-node.node-card {
+  width: 164px;
 }
 
 .node-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 10px;
-  border-radius: 8px 8px 0 0;
-  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 10px 10px 0 0;
+  font-size: 11.5px;
   font-weight: 700;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
-
 .node-header.type-dataset,
-.node-header.type-pattern_bank { background: rgba(20, 184, 166, 0.22); color: #5eead4; }
-.node-header.type-neuron,
+.node-header.type-pattern_bank { background: rgba(20, 184, 166, 0.18); color: #5eead4; }
 .node-header.type-input_layer,
 .node-header.type-dense_layer,
-.node-header.type-output_layer { background: rgba(99, 102, 241, 0.24); color: #c7d2fe; }
-.node-header.type-kohonen_grid { background: rgba(245, 158, 11, 0.24); color: #fde68a; }
-.node-header.type-hopfield_memory { background: rgba(236, 72, 153, 0.24); color: #fbcfe8; }
-.node-header.type-visualizer { background: rgba(56, 189, 248, 0.2); color: #bae6fd; }
+.node-header.type-output_layer { background: rgba(99, 102, 241, 0.2); color: #c7d2fe; }
+.node-header.type-kohonen_grid { background: rgba(245, 158, 11, 0.2); color: #fde68a; }
+.node-header.type-hopfield_memory { background: rgba(236, 72, 153, 0.2); color: #fbcfe8; }
+.node-header.type-visualizer { background: rgba(56, 189, 248, 0.18); color: #bae6fd; }
 
 .node-delete {
   background: transparent;
   border: none;
   color: inherit;
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: pointer;
   font-size: 14px;
   line-height: 1;
   padding: 0 2px;
 }
-
-.node-delete:hover {
-  opacity: 1;
-  color: #fca5a5;
-}
+.node-delete:hover { opacity: 1; color: #fca5a5; }
 
 .node-body {
   padding: 8px 10px;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--muted);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
+}
+.node-body strong { color: var(--text); font-weight: 600; }
+
+/* Single Neuron Soma Node */
+.graph-node.node-soma {
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #1e293b, #0b1222 75%);
+  border: 2px solid #818cf8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px rgba(129, 140, 248, 0.22), 0 8px 20px rgba(0, 0, 0, 0.55);
 }
 
-.node-body strong {
-  color: var(--text);
+.graph-node.node-soma.selected {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25), 0 0 26px rgba(56, 189, 248, 0.35);
+}
+
+.soma-core {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1, #38bdf8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff;
+  box-shadow: inset 0 0 10px rgba(255, 255, 255, 0.35);
+}
+
+.soma-act {
+  font-size: 9.5px;
+  color: #cbd5e1;
+  margin-top: 3px;
   font-weight: 600;
 }
 
+.soma-caption {
+  position: absolute;
+  top: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: rgba(11, 17, 32, 0.85);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
+.soma-delete {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #1e293b;
+  border: 1px solid #475569;
+  color: #cbd5e1;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.graph-node.node-soma:hover .soma-delete { opacity: 1; }
+.soma-delete:hover { background: #991b1b; color: #fff; border-color: #ef4444; }
+
+/* Layer Node with Visual Neuron Column */
+.graph-node.node-layer {
+  width: 126px;
+  border-radius: 14px;
+}
+
+.layer-neurons {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.neuron-dot-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 20px;
+}
+
+.neuron-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #93c5fd, #4f46e5);
+  border: 1.5px solid rgba(226, 232, 240, 0.8);
+  box-shadow: 0 0 8px rgba(99, 102, 241, 0.45);
+  transition: background 0.2s, box-shadow 0.2s;
+}
+
+.layer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 7px;
+  font-size: 10px;
+  color: var(--muted);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.layer-stepper {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mini-btn {
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #cbd5e1;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mini-btn:hover { border-color: #38bdf8; color: #fff; }
+
+/* Mini Grid inside Kohonen & Hopfield Nodes */
+.graph-node.node-grid {
+  width: 158px;
+}
+
+.mini-lattice {
+  display: grid;
+  gap: 2px;
+  margin: 4px auto 2px;
+  width: 78px;
+  height: 78px;
+  background: #070b14;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid #1e293b;
+}
+
+.mini-cell {
+  border-radius: 2px;
+}
+
+/* Ports */
 .port {
   position: absolute;
   top: 50%;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
-  background: #0f172a;
+  background: #0b1120;
   border: 2.5px solid #94a3b8;
   transform: translateY(-50%);
   cursor: crosshair;
-  z-index: 5;
+  z-index: 6;
   transition: transform 0.12s, border-color 0.12s, background 0.12s;
 }
-
 .port:hover {
-  transform: translateY(-50%) scale(1.25);
+  transform: translateY(-50%) scale(1.28);
   border-color: #38bdf8;
   background: #38bdf8;
 }
-
-.port-in { left: -8px; }
-.port-out { right: -8px; }
+.port-in { left: -7px; }
+.port-out { right: -7px; }
 
 .canvas-footer {
   height: 28px;
-  background: rgba(17, 24, 39, 0.9);
+  background: rgba(13, 19, 34, 0.92);
   border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -509,7 +632,7 @@ select:focus, input:focus {
 
 /* Right Visualization Panel */
 .kind-tag {
-  font-size: 10.5px;
+  font-size: 10px;
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--panel-alt);
@@ -544,11 +667,7 @@ select:focus, input:focus {
   margin-top: 2px;
 }
 
-.viz-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
+.viz-content { display: flex; flex-direction: column; gap: 12px; }
 
 .viz-card {
   background: var(--panel-alt);
@@ -572,7 +691,7 @@ select:focus, input:focus {
 .viz-canvas {
   width: 100%;
   border-radius: 6px;
-  background: #090f1d;
+  background: #070b14;
   border: 1px solid #1e293b;
   display: block;
 }
@@ -589,44 +708,15 @@ select:focus, input:focus {
 }
 
 /* Hopfield interactive grid */
-.hop-grid {
-  display: grid;
-  gap: 4px;
-  margin: 0 auto;
-  width: 210px;
-}
-
+.hop-grid { display: grid; gap: 4px; margin: 0 auto; width: 210px; }
 .hop-cell {
   aspect-ratio: 1;
   border-radius: 5px;
   border: 1px solid #334155;
   cursor: pointer;
-  transition: background 0.12s, transform 0.08s, box-shadow 0.12s;
+  transition: background 0.12s, transform 0.08s;
 }
-
-.hop-cell.on {
-  background: #38bdf8;
-  box-shadow: inset 0 0 8px rgba(255, 255, 255, 0.35);
-}
-
-.hop-cell.off {
-  background: #0f172a;
-}
-
-.hop-cell.updated {
-  outline: 2px solid #f59e0b;
-}
-
-.hop-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  justify-content: center;
-}
-
-.pattern-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  justify-content: center;
-}
+.hop-cell.on { background: #38bdf8; box-shadow: inset 0 0 8px rgba(255, 255, 255, 0.35); }
+.hop-cell.off { background: #0f172a; }
+.hop-cell.updated { outline: 2px solid #f59e0b; }
+.hop-controls, .pattern-chips { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; }
