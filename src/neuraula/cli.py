@@ -1,11 +1,60 @@
-"""Command-line interface for launching the NeurAula visual studio."""
+"""Command-line interface for launching and benchmarking the NeurAula studio."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 
 import uvicorn
+
+
+def _run_bench() -> int:
+    from neuraula import HopfieldNetwork, KohonenSOM, MLP, backend_info
+    from neuraula.models.datasets import (
+        make_hopfield_patterns,
+        make_mlp_dataset,
+        make_som_dataset,
+    )
+
+    info = backend_info()
+    print(f"NeurAula backend: {info['backend']}")
+
+    X, y = make_mlp_dataset("xor", n_samples=120, seed=42)
+    mlp = MLP([2, 8, 4, 1], ["tanh", "tanh", "sigmoid"], learning_rate=0.4, seed=42)
+    t0 = time.perf_counter()
+    mlp.train(X, y, epochs=1000)
+    dt_mlp = (time.perf_counter() - t0) * 1000
+    print(
+        f"  MLP (2-8-4-1, 1000 epochs, {mlp.num_neurons}N/{mlp.num_synapses}S): "
+        f"{dt_mlp:.2f} ms | acc={mlp.accuracy:.2%}"
+    )
+
+    Xs, _ = make_som_dataset("rgb_colors", n_samples=160, seed=42)
+    som = KohonenSOM(10, 10, 3, seed=42)
+    som.init_from_data(Xs)
+    t0 = time.perf_counter()
+    som.train(Xs, epochs=50, total_epochs=50)
+    dt_som = (time.perf_counter() - t0) * 1000
+    print(
+        f"  Kohonen SOM (10x10, 50 epochs, {som.num_neurons}N/{som.num_synapses}S): "
+        f"{dt_som:.2f} ms | qe={som.qe_history[-1]:.4f}"
+    )
+
+    bank = make_hopfield_patterns(["T", "X", "O"])
+    hop = HopfieldNetwork(5, 5, seed=42)
+    hop.train(bank["patterns"], bank["names"])
+    t0 = time.perf_counter()
+    for _ in range(100):
+        hop.set_state(bank["patterns"][0])
+        hop.corrupt_state(0.24, seed=1)
+        hop.recall(mode="async", max_steps=60)
+    dt_hop = (time.perf_counter() - t0) * 1000
+    print(
+        f"  Hopfield (5x5, 100 async recalls, {hop.num_neurons}N/{hop.num_synapses}S): "
+        f"{dt_hop:.2f} ms"
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,7 +69,12 @@ def main(argv: list[str] | None = None) -> int:
     serve_cmd.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     serve_cmd.add_argument("--reload", action="store_true", help="Enable auto-reload for dev.")
 
+    sub.add_parser("bench", help="Run a quick headless benchmark of MLP, Kohonen SOM, and Hopfield.")
+
     args = parser.parse_args(argv)
+    if args.command == "bench":
+        return _run_bench()
+
     if args.command in (None, "serve"):
         host = getattr(args, "host", "127.0.0.1")
         port = getattr(args, "port", 8000)
