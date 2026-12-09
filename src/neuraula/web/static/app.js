@@ -28,11 +28,11 @@ const state = {
   autoSaveTimer: null,
 };
 
-// Palette templates: single unified Neuron Bag + reusable algorithmic operators
+// Palette templates: unified Neurons + reusable algorithmic operators
 const PALETTE_TEMPLATES = {
   neuron_bag: {
     type: "neuron",
-    label: "Bag",
+    label: "Neurons",
     params: { units: 6, activation: "tanh" },
   },
   pattern_matcher: {
@@ -457,14 +457,14 @@ function renderGraph() {
         : "";
 
       el.innerHTML = `
-        <button class="soma-delete" title="Delete bag">&times;</button>
-        <div class="circle-top-caption">${escapeHtml(node.label || `Bag (${count})`)}</div>
+        <button class="soma-delete" title="Delete neurons">&times;</button>
+        <div class="circle-top-caption">${escapeHtml(node.label || "Neurons")}</div>
         ${innerHtml}
         <div class="circle-bottom-controls">
           ${bottomCaptionHtml}
           <div class="layer-stepper">
-            <button class="mini-btn" data-step-units="-1" title="Decrease bag size">−</button>
-            <button class="mini-btn" data-step-units="1" title="Increase bag size">+</button>
+            <button class="mini-btn" data-step-units="-1" title="Decrease neurons">−</button>
+            <button class="mini-btn" data-step-units="1" title="Increase neurons">+</button>
           </div>
         </div>
       `;
@@ -935,14 +935,19 @@ function renderEdges() {
 
       addRewireHandles();
 
-      const prefix = involvesPatternMatcher ? "Match" : "FC";
       const labelText =
         mTotal * nTotal > 1
-          ? isFanIn
-            ? `${prefix} · ${mTotal}→1`
-            : isFanOut
-              ? `${prefix} · 1→${nTotal}`
-              : `${prefix} · ${mTotal}×${nTotal}`
+          ? involvesPatternMatcher
+            ? isFanIn
+              ? `${mTotal}→1`
+              : isFanOut
+                ? `1→${nTotal}`
+                : `${mTotal}×${nTotal}`
+            : isFanIn
+              ? `FC · ${mTotal}→1`
+              : isFanOut
+                ? `FC · 1→${nTotal}`
+                : `FC · ${mTotal}×${nTotal}`
           : "×";
       const bw = mTotal * nTotal > 1 ? labelText.length * 6.5 + 14 : 20;
       const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
@@ -1544,7 +1549,7 @@ function renderInspector() {
     `;
   } else if (node.type === "pattern_matcher") {
     fieldsHtml += `
-      <p class="muted"><strong>How to wire:</strong> Connect <em>Dataset &rarr; Pattern Matcher &rarr; Neuron Bag</em> for Winner-Take-All (BMU) matching. Add <em>Neighborhood &rarr; Bag</em> for full Kohonen SOM.</p>
+      <p class="muted"><strong>How to wire:</strong> Connect <em>Dataset &rarr; Pattern Matcher &rarr; Neurons</em> for Winner-Take-All (BMU) matching. Add <em>Neighborhood &rarr; Neurons</em> for full Kohonen SOM.</p>
       <div class="field-row">
         <div class="field">
           <label>Similarity Metric</label>
@@ -1569,7 +1574,7 @@ function renderInspector() {
     `;
   } else if (node.type === "neighborhood") {
     fieldsHtml += `
-      <p class="muted"><strong>How to wire:</strong> Connect <em>Neighborhood &rarr; Neuron Bag</em> alongside <em>Pattern Matcher</em> so winning neurons pull topological neighbors together (Kohonen SOM).</p>
+      <p class="muted"><strong>How to wire:</strong> Connect <em>Neighborhood &rarr; Neurons</em> alongside <em>Pattern Matcher</em> so winning neurons pull topological neighbors together (Kohonen SOM).</p>
       <div class="field-row">
         <div class="field">
           <label>Lateral Kernel</label>
@@ -1586,7 +1591,7 @@ function renderInspector() {
     `;
   } else if (node.type === "hebbian_rule") {
     fieldsHtml += `
-      <p class="muted"><strong>How to wire:</strong> Connect <em>Hebbian Rule &rarr; Neuron Bag</em> (with a recurrent loop ↻ on the bag) to store &amp; recall associative patterns (Hopfield).</p>
+      <p class="muted"><strong>How to wire:</strong> Connect <em>Hebbian Rule &rarr; Neurons</em> (with a recurrent loop ↻) to store &amp; recall associative patterns (Hopfield).</p>
       <div class="field">
         <label>Plasticity Rule</label>
         <select id="inp-hebb-kind">

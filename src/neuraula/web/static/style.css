@@ -149,10 +149,9 @@ body {
 .preset-label { font-size: 12.5px; font-weight: 700; color: var(--muted); }
 .palette-hint { font-size: 12px; line-height: 1.45; color: var(--caption); }
 .section-label {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.02em;
   color: var(--muted);
   margin-top: 4px;
 }
@@ -409,10 +408,9 @@ input[type="text"]:focus {
 .viz-pane { border-left: 1.5px solid var(--border); padding: 11px; gap: 10px; }
 
 .panel-header {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.02em;
   color: var(--text);
   display: flex;
   align-items: center;
@@ -1095,11 +1093,10 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   padding: 6px 8px;
 }
 .metric-label {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
 }
 .metric-value {
   font-size: 14px;

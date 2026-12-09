@@ -53,12 +53,12 @@
     <!-- Left Palette, Inspector & Editable Dataset Table -->
     <aside class="palette">
       <div class="panel-header">Elements</div>
-      <p class="palette-hint">Compose networks from Neuron Bags and reusable algorithmic elements.</p>
+      <p class="palette-hint">Compose networks from Neurons and reusable algorithmic elements.</p>
 
       <div class="palette-section">
         <div class="section-label">Structural</div>
-        <button class="palette-item" data-add-node="neuron_bag" title="Add an ordinary bag of N neurons (set N = 1 for a single neuron)">
-          <span class="pill pill-mlp">N</span> Neuron Bag
+        <button class="palette-item" data-add-node="neuron_bag" title="Add Neurons (set size to 1 or N)">
+          <span class="pill pill-mlp">N</span> Neurons
         </button>
       </div>
 
@@ -67,7 +67,7 @@
         <button class="palette-item" data-add-node="pattern_matcher" title="Similarity / distance matching &amp; Winner-Take-All (SOM, WTA, LVQ, RBF)">
           <span class="pill pill-som">⌖</span> Pattern Matcher
         </button>
-        <button class="palette-item" data-add-node="neighborhood" title="Topological lateral coupling (connects via top or bottom edge of a Bag)">
+        <button class="palette-item" data-add-node="neighborhood" title="Topological lateral coupling (connects via top or bottom edge of Neurons)">
           <span class="pill pill-som">◎</span> Neighborhood
         </button>
         <button class="palette-item" data-add-node="hebbian_rule" title="Correlational synaptic plasticity ΔW ∝ x·yᵀ (connects via top or bottom edge)">
@@ -90,7 +90,7 @@
         <span id="selection-count-tag" class="kind-tag hidden">0 sel</span>
       </div>
       <div id="inspector" class="inspector">
-        <p class="muted">Select an element or drag around multiple bags to inspect and edit.</p>
+        <p class="muted">Select an element or drag around multiple elements to inspect and edit.</p>
       </div>
 
       <div class="panel-header section-divider">

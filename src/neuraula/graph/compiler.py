@@ -829,8 +829,8 @@ def get_presets() -> list[dict[str, Any]]:
     return [
         {
             "id": "mlp_xor",
-            "title": "MLP — XOR (Dataset → Bag → Out)",
-            "subtitle": "XOR (2 features) → Bag(6) → Neuron(1) → Error/Backprop",
+            "title": "MLP — XOR (Dataset → Hidden → Out)",
+            "subtitle": "XOR → Hidden → Output → Error / Backprop",
             "kind": "mlp",
             "graph": {
                 "name": "MLP XOR",
@@ -846,8 +846,8 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "b_hid",
                         "type": "neuron",
-                        "label": "Hidden Bag",
-                        "x": 310,
+                        "label": "Hidden",
+                        "x": 335,
                         "y": 135,
                         "params": {"units": 6, "activation": "tanh"},
                     },
@@ -855,8 +855,8 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "n_out",
                         "type": "neuron",
                         "label": "Output",
-                        "x": 525,
-                        "y": 185,
+                        "x": 545,
+                        "y": 172,
                         "params": {"units": 1, "activation": "sigmoid"},
                     },
                     {
@@ -994,7 +994,7 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "in1",
                         "type": "neuron",
-                        "label": "Bag (2)",
+                        "label": "Input",
                         "x": 225,
                         "y": 140,
                         "params": {"units": 2, "activation": "linear"},
@@ -1002,7 +1002,7 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "h1",
                         "type": "neuron",
-                        "label": "Bag (8)",
+                        "label": "Hidden 1",
                         "x": 395,
                         "y": 95,
                         "params": {"units": 8, "activation": "tanh"},
@@ -1010,7 +1010,7 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "h2",
                         "type": "neuron",
-                        "label": "Bag (4)",
+                        "label": "Hidden 2",
                         "x": 565,
                         "y": 185,
                         "params": {"units": 4, "activation": "tanh"},
@@ -1044,7 +1044,7 @@ def get_presets() -> list[dict[str, Any]]:
         {
             "id": "kohonen_rgb",
             "title": "Kohonen SOM — RGB Colors",
-            "subtitle": "RGB (3D) → Pattern Matcher → Bag(100) + Neighborhood",
+            "subtitle": "RGB → Pattern Matcher → Neurons + Neighborhood",
             "kind": "kohonen",
             "graph": {
                 "name": "Kohonen RGB Color Map",
@@ -1061,15 +1061,15 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "op_match",
                         "type": "pattern_matcher",
                         "label": "Pattern Matcher",
-                        "x": 285,
+                        "x": 325,
                         "y": 182,
                         "params": {"metric": "euclidean", "competition": "wta"},
                     },
                     {
                         "id": "b_map",
                         "type": "neuron",
-                        "label": "Bag (100)",
-                        "x": 545,
+                        "label": "Map",
+                        "x": 575,
                         "y": 135,
                         "params": {"units": 100, "rows": 10, "cols": 10, "activation": "linear"},
                     },
@@ -1077,7 +1077,7 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "op_neigh",
                         "type": "neighborhood",
                         "label": "Neighborhood",
-                        "x": 495,
+                        "x": 525,
                         "y": 335,
                         "params": {"neighborhood": "gaussian", "learning_rate": 0.5},
                     },
@@ -1132,7 +1132,7 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "b_map",
                         "type": "neuron",
-                        "label": "Bag (64)",
+                        "label": "Map",
                         "x": 590,
                         "y": 145,
                         "params": {"units": 64, "rows": 8, "cols": 8, "activation": "linear"},
@@ -1159,7 +1159,7 @@ def get_presets() -> list[dict[str, Any]]:
         {
             "id": "hopfield_5x5",
             "title": "Hopfield — Associative Memory",
-            "subtitle": "Patterns → Ordinary Bag(25 ↻) + Hebbian Plasticity",
+            "subtitle": "Patterns → Neurons (↻) + Hebbian Rule",
             "kind": "hopfield",
             "graph": {
                 "name": "Hopfield 5x5 Memory",
@@ -1175,8 +1175,8 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "b_mem",
                         "type": "neuron",
-                        "label": "Bag (25)",
-                        "x": 375,
+                        "label": "Memory",
+                        "x": 385,
                         "y": 145,
                         "params": {"units": 25, "rows": 5, "cols": 5, "activation": "sign"},
                     },
