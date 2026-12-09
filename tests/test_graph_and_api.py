@@ -69,6 +69,34 @@ def test_mixed_layer_to_neuron_fanin_compiles_and_trains() -> None:
     assert state["model"]["epoch"] == 30
 
 
+def test_mixed_bag_and_single_neurons_in_same_layer() -> None:
+    spec = GraphSpec(
+        name="Mixed Bag + Single Neurons",
+        nodes=[
+            NodeSpec(id="ds", type="dataset", params={"dataset": "xor", "n_samples": 80}),
+            NodeSpec(id="in1", type="input_layer", params={"units": 2}),
+            NodeSpec(id="bag1", type="dense_layer", params={"units": 3, "activation": "tanh"}),
+            NodeSpec(id="n1", type="neuron", params={"units": 1, "activation": "tanh"}),
+            NodeSpec(id="n2", type="neuron", params={"units": 1, "activation": "tanh"}),
+            NodeSpec(id="out1", type="neuron", params={"units": 1, "activation": "sigmoid"}),
+        ],
+        edges=[
+            EdgeSpec(id="e1", source="ds", target="in1"),
+            EdgeSpec(id="e2", source="in1", target="bag1"),
+            EdgeSpec(id="e3", source="in1", target="n1"),
+            EdgeSpec(id="e4", source="in1", target="n2"),
+            EdgeSpec(id="e5", source="bag1", target="out1"),
+            EdgeSpec(id="e6", source="n1", target="out1"),
+            EdgeSpec(id="e7", source="n2", target="out1"),
+        ],
+    )
+    session = compile_graph(spec)
+    assert session.kind == "mlp"
+    state = session.train(epochs=15)
+    assert state["model"]["layer_sizes"] == [2, 5, 1]
+    assert state["model"]["epoch"] == 15
+
+
 def test_cycle_detection_raises_compilation_error() -> None:
     spec = GraphSpec(
         name="Cyclic",

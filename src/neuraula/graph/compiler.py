@@ -300,13 +300,18 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
             if any(n.type == "input_layer" for n in grp):
                 units = X.shape[1]
             else:
-                units = sum(1 if n.type == "neuron" else int(n.params.get("units", X.shape[1])) for n in grp)
-                if all(n.type == "neuron" for n in grp):
+                units = sum(
+                    int(n.params.get("units", 1)) if n.type == "neuron" else int(n.params.get("units", X.shape[1]))
+                    for n in grp
+                )
+                if all(n.type == "neuron" for n in grp) and units != X.shape[1]:
                     units = X.shape[1]
             layer_sizes.append(units)
         else:
             units = sum(
-                1 if n.type in ("neuron", "output_layer") else int(n.params.get("units", 6))
+                int(n.params.get("units", 1))
+                if n.type in ("neuron", "output_layer")
+                else int(n.params.get("units", 6))
                 for n in grp
             )
             if is_last:
@@ -373,11 +378,11 @@ def get_presets() -> list[dict[str, Any]]:
     return [
         {
             "id": "mlp_xor",
-            "title": "MLP — XOR (Layers → Neuron)",
-            "subtitle": "Input(2) → Dense(6) → Output Neuron",
+            "title": "MLP — XOR (Bag → Neuron)",
+            "subtitle": "Input(2) → Bag(6) → Output Neuron",
             "kind": "mlp",
             "graph": {
-                "name": "MLP XOR (Layers → Neuron)",
+                "name": "MLP XOR (Bag → Neuron)",
                 "nodes": [
                     {
                         "id": "ds1",
@@ -390,26 +395,27 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "in1",
                         "type": "input_layer",
-                        "label": "Input Layer",
-                        "x": 255,
-                        "y": 145,
+                        "label": "Input",
+                        "x": 250,
+                        "y": 175,
                         "params": {"units": 2},
                     },
                     {
                         "id": "h1",
                         "type": "dense_layer",
-                        "label": "Hidden Layer",
-                        "x": 460,
-                        "y": 90,
+                        "label": "Hidden Bag",
+                        "x": 450,
+                        "y": 175,
                         "params": {"units": 6, "activation": "tanh"},
                     },
                     {
                         "id": "out1",
                         "type": "neuron",
-                        "label": "Output Neuron",
-                        "x": 700,
-                        "y": 170,
+                        "label": "Output",
+                        "x": 650,
+                        "y": 175,
                         "params": {
+                            "units": 1,
                             "activation": "sigmoid",
                             "learning_rate": 0.45,
                             "momentum": 0.5,
@@ -420,6 +426,89 @@ def get_presets() -> list[dict[str, Any]]:
                     {"id": "e1", "source": "ds1", "target": "in1"},
                     {"id": "e2", "source": "in1", "target": "h1"},
                     {"id": "e3", "source": "h1", "target": "out1"},
+                ],
+            },
+        },
+        {
+            "id": "mlp_neurons",
+            "title": "MLP — Neuron-by-Neuron (XOR)",
+            "subtitle": "Input(2) → 4 Individual Neurons → Output",
+            "kind": "mlp",
+            "graph": {
+                "name": "MLP Neuron-by-Neuron",
+                "nodes": [
+                    {
+                        "id": "ds1",
+                        "type": "dataset",
+                        "label": "XOR Dataset",
+                        "x": 35,
+                        "y": 180,
+                        "params": {"dataset": "xor", "n_samples": 120, "noise": 0.08, "seed": 42},
+                    },
+                    {
+                        "id": "in1",
+                        "type": "input_layer",
+                        "label": "Input",
+                        "x": 230,
+                        "y": 180,
+                        "params": {"units": 2},
+                    },
+                    {
+                        "id": "n1",
+                        "type": "neuron",
+                        "label": "h1",
+                        "x": 430,
+                        "y": 60,
+                        "params": {"units": 1, "activation": "tanh"},
+                    },
+                    {
+                        "id": "n2",
+                        "type": "neuron",
+                        "label": "h2",
+                        "x": 430,
+                        "y": 140,
+                        "params": {"units": 1, "activation": "tanh"},
+                    },
+                    {
+                        "id": "n3",
+                        "type": "neuron",
+                        "label": "h3",
+                        "x": 430,
+                        "y": 220,
+                        "params": {"units": 1, "activation": "tanh"},
+                    },
+                    {
+                        "id": "n4",
+                        "type": "neuron",
+                        "label": "h4",
+                        "x": 430,
+                        "y": 300,
+                        "params": {"units": 1, "activation": "tanh"},
+                    },
+                    {
+                        "id": "out1",
+                        "type": "neuron",
+                        "label": "Output",
+                        "x": 635,
+                        "y": 180,
+                        "params": {
+                            "units": 1,
+                            "activation": "sigmoid",
+                            "learning_rate": 0.45,
+                            "momentum": 0.5,
+                        },
+                    },
+                ],
+                "edges": [
+                    {"id": "e1", "source": "ds1", "target": "in1"},
+                    {"id": "e2", "source": "in1", "target": "n1"},
+                    {"id": "e3", "source": "in1", "target": "n2"},
+                    {"id": "e4", "source": "in1", "target": "n3"},
+                    {"id": "e5", "source": "in1", "target": "n4"},
+                    {"id": "e6", "source": "n1", "target": "out1"},
+                    {"id": "e7", "source": "n2", "target": "out1"},
+                    {"id": "e8", "source": "n3", "target": "out1"},
+                    {"id": "e9", "source": "n4", "target": "out1"},
                 ],
             },
         },

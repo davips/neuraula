@@ -30,22 +30,22 @@ const NODE_DEFAULTS = {
     label: "Neuron",
     hasIn: true,
     hasOut: true,
-    params: { activation: "tanh" },
+    params: { units: 1, activation: "tanh" },
   },
   input_layer: {
-    label: "Input Layer",
+    label: "Input",
     hasIn: true,
     hasOut: true,
     params: { units: 2 },
   },
   dense_layer: {
-    label: "Dense Layer",
+    label: "Bag",
     hasIn: true,
     hasOut: true,
     params: { units: 6, activation: "tanh" },
   },
   output_layer: {
-    label: "Output Layer",
+    label: "Output",
     hasIn: true,
     hasOut: true,
     params: { units: 1, activation: "sigmoid", learning_rate: 0.4, momentum: 0.5 },
@@ -138,7 +138,7 @@ function getLayerUnitCount(node) {
   if (node.type === "input_layer") return node.params?.units ?? 2;
   if (node.type === "output_layer") return node.params?.units ?? 1;
   if (node.type === "dense_layer") return node.params?.units ?? 6;
-  if (node.type === "neuron") return 1;
+  if (node.type === "neuron") return node.params?.units ?? 1;
   return 0;
 }
 
@@ -227,43 +227,39 @@ function renderGraph() {
         ? state.sessionData.model.neuron_activations[mlpLayerIdx] || []
         : [];
 
-    if (node.type === "neuron") {
-      el.className = "graph-node node-soma" + (isSelected ? " selected" : "");
-      const actVal = layerActs[0];
-      const coreStyle = actVal != null ? activationStyle(actVal) : "";
-      el.innerHTML = `
-        <button class="soma-delete" title="Delete neuron">&times;</button>
-        <div class="soma-core" style="${coreStyle}">Σ</div>
-        <div class="soma-act">${node.params?.activation || "tanh"}</div>
-        <div class="soma-caption">${node.label || "Neuron"}</div>
-      `;
-    } else if (isLayerType(node.type)) {
-      el.className = "graph-node node-layer" + (isSelected ? " selected" : "");
+    if (node.type === "neuron" || isLayerType(node.type)) {
       const count = getLayerUnitCount(node);
-      const shown = Math.min(MAX_SHOWN_NEURONS, count);
-      let dotsHtml = "";
-      for (let i = 0; i < shown; i++) {
-        const aStyle = layerActs[i] != null ? activationStyle(layerActs[i]) : "";
-        dotsHtml += `<div class="neuron-dot-row" data-neuron-idx="${i}"><div class="neuron-dot" style="${aStyle}"></div></div>`;
-      }
-      const extraHtml = count > shown ? `<div class="muted" style="font-size:10px">+${count - shown} more</div>` : "";
-      const stepperHtml =
-        node.type === "dense_layer"
-          ? `<div class="layer-stepper">
-               <button class="mini-btn" data-step-units="-1" title="Remove neuron">−</button>
-               <span>${count}</span>
-               <button class="mini-btn" data-step-units="1" title="Add neuron">+</button>
-             </div>`
-          : `<span>${count} N</span>`;
+      const isBag = count > 1;
+      const roleCls =
+        node.type === "input_layer"
+          ? "role-input"
+          : node.type === "output_layer"
+            ? "role-output"
+            : "role-hidden";
+      el.className = `graph-node node-circle ${isBag ? "node-bag" : "node-single"} ${roleCls}${isSelected ? " selected" : ""}`;
+
+      const actVal = layerActs.length ? layerActs.reduce((a, b) => a + b, 0) / layerActs.length : null;
+      const coreStyle = actVal != null ? activationStyle(actVal) : "";
+      const actLabel = node.type === "input_layer" ? "in" : node.params?.activation || "tanh";
+      const canStep = node.type === "dense_layer" || node.type === "neuron";
+
+      const innerHtml = isBag
+        ? `<div class="circle-count">${count}</div><div class="circle-act">${actLabel}</div>`
+        : `<div class="circle-core" style="${coreStyle}"></div>`;
+
+      const stepperHtml = canStep
+        ? `<div class="layer-stepper">
+             <button class="mini-btn" data-step-units="-1" title="Decrease neurons">−</button>
+             <button class="mini-btn" data-step-units="1" title="Increase neurons">+</button>
+           </div>`
+        : "";
 
       el.innerHTML = `
-        <div class="layer-top-tag">
-          <span>${node.label || def.label}</span>
-          <button class="node-delete" title="Delete layer">&times;</button>
-        </div>
-        <div class="layer-neurons">${dotsHtml}${extraHtml}</div>
-        <div class="layer-bottom-tag">
-          <span>${node.type === "input_layer" ? "in" : node.params?.activation || "tanh"}</span>
+        <button class="soma-delete" title="Delete">&times;</button>
+        <div class="circle-top-tag">${node.label || def.label}</div>
+        ${innerHtml}
+        <div class="circle-bottom-bar">
+          <span>${actLabel}</span>
           ${stepperHtml}
         </div>
       `;
@@ -342,7 +338,8 @@ function renderGraph() {
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         const delta = Number(btn.dataset.stepUnits);
-        node.params.units = Math.max(1, Math.min(24, (node.params.units || 6) + delta));
+        const cur = getLayerUnitCount(node);
+        node.params.units = Math.max(1, Math.min(32, cur + delta));
         renderGraph();
         renderInspector();
       });
@@ -379,24 +376,29 @@ function getPortPosition(nodeId, kind) {
   };
 }
 
-// Return individual neuron anchor positions inside a Layer or Soma node
+// Return evenly distributed arc anchors along a circular Bag (or single port for 1 Neuron)
 function getNeuronAnchors(nodeId, side) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
   if (!node) return [getPortPosition(nodeId, side)];
   const el = nodeLayer.querySelector(`[data-node-id="${nodeId}"]`);
   if (!el) return [getPortPosition(nodeId, side)];
 
-  if (isLayerType(node.type)) {
-    const rows = el.querySelectorAll(".neuron-dot-row");
-    if (rows.length > 0) {
-      const anchors = [];
-      const x = side === "out" ? node.x + el.offsetWidth - 8 : node.x + 8;
-      rows.forEach((row) => {
-        const y = node.y + row.offsetTop + row.offsetHeight / 2;
-        anchors.push({ x, y });
-      });
-      return anchors;
+  const count = getLayerUnitCount(node);
+  if ((isLayerType(node.type) || node.type === "neuron") && count > 1) {
+    const cx = node.x + el.offsetWidth / 2;
+    const cy = node.y + el.offsetHeight / 2;
+    const r = el.offsetWidth / 2;
+    const strands = Math.min(count, 7);
+    const maxAngle = Math.min(0.92, 0.28 + strands * 0.1); // radians (~16° to ~53°)
+    const anchors = [];
+    for (let i = 0; i < strands; i++) {
+      const t = strands === 1 ? 0 : (i / (strands - 1)) * 2 - 1;
+      const theta = t * maxAngle;
+      const x = side === "out" ? cx + r * Math.cos(theta) : cx - r * Math.cos(theta);
+      const y = cy + r * Math.sin(theta);
+      anchors.push({ x, y });
     }
+    return anchors;
   }
   return [getPortPosition(nodeId, side)];
 }
@@ -687,11 +689,17 @@ function renderInspector() {
     `;
   } else if (node.type === "neuron") {
     fieldsHtml += `
-      <div class="field">
-        <label>Activation</label>
-        <select id="inp-act">
-          ${["tanh", "sigmoid", "relu", "linear"].map((a) => `<option value="${a}" ${p.activation === a ? "selected" : ""}>${a}</option>`).join("")}
-        </select>
+      <div class="field-row">
+        <div class="field">
+          <label>Neurons (1 = single)</label>
+          <input type="number" id="inp-units" min="1" max="32" value="${p.units ?? 1}" />
+        </div>
+        <div class="field">
+          <label>Activation</label>
+          <select id="inp-act">
+            ${["tanh", "sigmoid", "relu", "linear"].map((a) => `<option value="${a}" ${p.activation === a ? "selected" : ""}>${a}</option>`).join("")}
+          </select>
+        </div>
       </div>
       <div class="field-row">
         <div class="field">
