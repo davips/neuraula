@@ -285,7 +285,7 @@ class MLP(NeuralNetwork):
             "epoch": self.epoch,
             "loss": self.loss_history[-1] if self.loss_history else None,
             "accuracy": round(self.accuracy, 4),
-            "loss_history": [round(v, 5) for v in self.loss_history[-300:]],
+            "loss_history": [float(f"{v:.6g}") for v in self.loss_history[-300:]],
             "weights": [np.round(w, 4).tolist() for w in self.weights],
             "biases": [np.round(b[0], 4).tolist() for b in self.biases],
             "neuron_activations": mean_acts,

@@ -4,11 +4,12 @@ const state = {
   presets: [],
   graph: { name: "Untitled", nodes: [], edges: [] },
   selectedNodeId: null,
+  selectedEdgeId: null,
   sessionId: null,
   sessionData: null,
   isPlaying: false,
   playTimer: null,
-  wiringFrom: null,
+  wiring: null, // { mode: "new"|"rewire-target"|"rewire-source", anchorNodeId, edgeId? }
   draftPathEl: null,
   nodeCounter: 1,
 };
@@ -256,10 +257,10 @@ function renderGraph() {
 
       el.innerHTML = `
         <button class="soma-delete" title="Delete">&times;</button>
-        <div class="circle-top-tag">${node.label || def.label}</div>
+        <div class="circle-top-caption">${node.label || def.label}</div>
         ${innerHtml}
-        <div class="circle-bottom-bar">
-          <span>${actLabel}</span>
+        <div class="circle-bottom-controls">
+          <span class="circle-bottom-caption">${actLabel}</span>
           ${stepperHtml}
         </div>
       `;
@@ -304,13 +305,10 @@ function renderGraph() {
     if (def.hasIn) {
       const pIn = document.createElement("div");
       pIn.className = "port port-in";
-      pIn.title = "Input port";
+      pIn.title = "Input port (drop wire here)";
       pIn.addEventListener("mouseup", (ev) => {
         ev.stopPropagation();
-        if (state.wiringFrom && state.wiringFrom !== node.id) {
-          addEdge(state.wiringFrom, node.id);
-        }
-        cancelWiring();
+        completeWiringOnNode(node.id, "in");
       });
       el.appendChild(pIn);
     }
@@ -318,13 +316,29 @@ function renderGraph() {
     if (def.hasOut) {
       const pOut = document.createElement("div");
       pOut.className = "port port-out";
-      pOut.title = "Drag to connect";
+      pOut.title = "Output port (drag to connect or drop rewired source here)";
       pOut.addEventListener("mousedown", (ev) => {
         ev.stopPropagation();
-        startWiring(node.id, ev);
+        startWiring({ mode: "new", anchorNodeId: node.id });
+      });
+      pOut.addEventListener("mouseup", (ev) => {
+        ev.stopPropagation();
+        completeWiringOnNode(node.id, "out");
       });
       el.appendChild(pOut);
     }
+
+    // Allow dropping a wire anywhere on a node body for effortless targeting
+    el.addEventListener("mouseup", (ev) => {
+      if (!state.wiring) return;
+      ev.stopPropagation();
+      const targetSide = state.wiring.mode === "rewire-source" ? "out" : "in";
+      if ((targetSide === "in" && def.hasIn) || (targetSide === "out" && def.hasOut)) {
+        completeWiringOnNode(node.id, targetSide);
+      } else {
+        cancelWiring();
+      }
+    });
 
     const delBtn = el.querySelector(".node-delete, .soma-delete");
     if (delBtn) {
@@ -376,7 +390,7 @@ function getPortPosition(nodeId, kind) {
   };
 }
 
-// Return evenly distributed arc anchors along a circular Bag (or single port for 1 Neuron)
+// Return evenly distributed anchors along the parallel vertical side of an elongated Bag (or port for 1 Neuron)
 function getNeuronAnchors(nodeId, side) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
   if (!node) return [getPortPosition(nodeId, side)];
@@ -385,18 +399,16 @@ function getNeuronAnchors(nodeId, side) {
 
   const count = getLayerUnitCount(node);
   if ((isLayerType(node.type) || node.type === "neuron") && count > 1) {
-    const cx = node.x + el.offsetWidth / 2;
-    const cy = node.y + el.offsetHeight / 2;
-    const r = el.offsetWidth / 2;
+    const x = side === "out" ? node.x + el.offsetWidth : node.x;
+    const h = el.offsetHeight;
+    const capPad = 20; // semicircular top/bottom cap radius = 20px
+    const yStart = node.y + capPad;
+    const yEnd = node.y + h - capPad;
     const strands = Math.min(count, 7);
-    const maxAngle = Math.min(0.92, 0.28 + strands * 0.1); // radians (~16° to ~53°)
     const anchors = [];
     for (let i = 0; i < strands; i++) {
-      const t = strands === 1 ? 0 : (i / (strands - 1)) * 2 - 1;
-      const theta = t * maxAngle;
-      const x = side === "out" ? cx + r * Math.cos(theta) : cx - r * Math.cos(theta);
-      const y = cy + r * Math.sin(theta);
-      anchors.push({ x, y });
+      const t = strands === 1 ? 0.5 : i / (strands - 1);
+      anchors.push({ x, y: yStart + t * (yEnd - yStart) });
     }
     return anchors;
   }
@@ -424,12 +436,42 @@ function renderEdges() {
     const dstIsComp = isLayerType(dstNode.type) || dstNode.type === "neuron";
 
     const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    g.setAttribute("class", "edge-group");
+    g.setAttribute("class", "edge-group" + (edge.id === state.selectedEdgeId ? " edge-selected" : ""));
 
     const p1Center = getPortPosition(edge.source, "out");
     const p2Center = getPortPosition(edge.target, "in");
     const midX = (p1Center.x + p2Center.x) / 2;
     const midY = (p1Center.y + p2Center.y) / 2;
+
+    const addRewireHandles = () => {
+      // Place source & target grab handles slightly inset along the edge so they don't fight the node ports
+      const dx = p2Center.x - p1Center.x;
+      const dy = p2Center.y - p1Center.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const off = Math.min(18, len * 0.22);
+      const sx = p1Center.x + (dx / len) * off;
+      const sy = p1Center.y + (dy / len) * off;
+      const tx = p2Center.x - (dx / len) * off;
+      const ty = p2Center.y - (dy / len) * off;
+
+      const makeHandle = (hx, hy, mode, anchorNodeId, title) => {
+        const hg = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        hg.setAttribute("class", "edge-handle-group");
+        hg.innerHTML = `
+          <title>${title}</title>
+          <circle class="edge-handle-hit" cx="${hx}" cy="${hy}" r="16" />
+          <circle class="edge-handle-vis" cx="${hx}" cy="${hy}" r="4.5" />
+        `;
+        hg.addEventListener("mousedown", (ev) => {
+          ev.stopPropagation();
+          startWiring({ mode, anchorNodeId, edgeId: edge.id });
+        });
+        g.appendChild(hg);
+      };
+
+      makeHandle(sx, sy, "rewire-source", edge.target, "Drag to move connection source to another neuron/bag");
+      makeHandle(tx, ty, "rewire-target", edge.source, "Drag to move connection target to another neuron/bag");
+    };
 
     if (srcIsComp && dstIsComp) {
       const srcAnchors = getNeuronAnchors(edge.source, "out");
@@ -441,7 +483,6 @@ function renderEdges() {
       const srcLayerIdx = getLayerIndexInMlp(srcNode.id);
       const wMat = mlpWeights && srcLayerIdx >= 0 && mlpWeights[srcLayerIdx] ? mlpWeights[srcLayerIdx] : null;
 
-      // Subtle envelope for fan-in / fan-out / dense bus
       if (mTotal * nTotal > 1) {
         const env = document.createElementNS("http://www.w3.org/2000/svg", "path");
         env.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
@@ -449,7 +490,6 @@ function renderEdges() {
         g.appendChild(env);
       }
 
-      // Draw individual synaptic strands (cap at 36 strands for dense meshes)
       const denseBus = srcAnchors.length * dstAnchors.length > 36;
       const sList = denseBus ? srcAnchors.filter((_, i) => i % 2 === 0) : srcAnchors;
       const dList = denseBus ? dstAnchors.filter((_, j) => j % 2 === 0) : dstAnchors;
@@ -461,14 +501,14 @@ function renderEdges() {
           strand.setAttribute("class", "edge-strand");
 
           let color = isFanIn ? "#38bdf8" : isFanOut ? "#a78bfa" : "#818cf8";
-          let opacity = denseBus ? 0.28 : isFanIn || isFanOut ? 0.68 : 0.35;
-          let width = isFanIn || isFanOut ? 1.8 : 1.25;
+          let opacity = denseBus ? 0.3 : isFanIn || isFanOut ? 0.72 : 0.4;
+          let width = isFanIn || isFanOut ? 1.8 : 1.3;
 
           if (wMat && wMat[si] && wMat[si][di] != null) {
             const wv = wMat[si][di];
             const mag = Math.min(1, Math.abs(wv) / 2.5);
             color = wv >= 0 ? "#34d399" : "#fb7185";
-            opacity = 0.25 + 0.7 * mag;
+            opacity = 0.28 + 0.7 * mag;
             width = 1.0 + 2.2 * mag;
           }
 
@@ -479,45 +519,51 @@ function renderEdges() {
         });
       });
 
-      // Invisible wide hit area for easy deletion
+      // Wide invisible hit path to select edge (Delete key removes selected edge)
       const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
       hit.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
       hit.setAttribute("class", "edge-hit");
       hit.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
-        renderEdges();
+        state.selectedEdgeId = edge.id;
+        state.selectedNodeId = null;
+        renderGraph();
+        renderInspector();
       });
       g.appendChild(hit);
 
-      // Clever FC / Fan-in / Fan-out Badge
-      if (mTotal * nTotal > 1) {
-        const labelText = isFanIn
-          ? `FC · ${mTotal}→1`
-          : isFanOut
-            ? `FC · 1→${nTotal}`
-            : `FC · ${mTotal}×${nTotal}`;
-        const bw = labelText.length * 6.2 + 14;
-        const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
-        badge.setAttribute("class", "edge-badge");
-        badge.innerHTML = `
-          <rect class="edge-badge-bg" x="${midX - bw / 2}" y="${midY - 9}" width="${bw}" height="18" rx="9" />
-          <text class="edge-badge-text" x="${midX}" y="${midY}">${labelText}</text>
-        `;
-        badge.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
-          renderEdges();
-        });
-        g.appendChild(badge);
-      }
+      addRewireHandles();
+
+      // Badge (click to delete connection)
+      const labelText =
+        mTotal * nTotal > 1
+          ? isFanIn
+            ? `FC · ${mTotal}→1`
+            : isFanOut
+              ? `FC · 1→${nTotal}`
+              : `FC · ${mTotal}×${nTotal}`
+          : "×";
+      const bw = mTotal * nTotal > 1 ? labelText.length * 6.2 + 14 : 18;
+      const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      badge.setAttribute("class", "edge-badge");
+      badge.innerHTML = `
+        <title>Click to delete connection</title>
+        <rect class="edge-badge-bg" x="${midX - bw / 2}" y="${midY - 9}" width="${bw}" height="18" rx="9" />
+        <text class="edge-badge-text" x="${midX}" y="${midY}">${labelText}</text>
+      `;
+      badge.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
+        if (state.selectedEdgeId === edge.id) state.selectedEdgeId = null;
+        renderEdges();
+      });
+      g.appendChild(badge);
     } else {
-      // Data stream or visualizer edge
       const strand = document.createElementNS("http://www.w3.org/2000/svg", "path");
       strand.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
       strand.setAttribute("class", "edge-strand");
       strand.setAttribute("stroke", "#2dd4bf");
-      strand.setAttribute("stroke-opacity", "0.7");
+      strand.setAttribute("stroke-opacity", "0.75");
       strand.setAttribute("stroke-width", "2.2");
       strand.setAttribute("stroke-dasharray", "6 4");
       strand.setAttribute("marker-end", "url(#arrow)");
@@ -528,10 +574,14 @@ function renderEdges() {
       hit.setAttribute("class", "edge-hit");
       hit.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
-        renderEdges();
+        state.selectedEdgeId = edge.id;
+        state.selectedNodeId = null;
+        renderGraph();
+        renderInspector();
       });
       g.appendChild(hit);
+
+      addRewireHandles();
     }
 
     edgeLayer.appendChild(g);
@@ -561,21 +611,27 @@ function startDragNode(node, el, startEv) {
   window.addEventListener("mouseup", onUp);
 }
 
-function startWiring(fromNodeId) {
-  state.wiringFrom = fromNodeId;
-  const p1 = getPortPosition(fromNodeId, "out");
+function startWiring(wiringSpec) {
+  state.wiring = wiringSpec;
+  const anchorSide = wiringSpec.mode === "rewire-source" ? "in" : "out";
+  const pAnchor = getPortPosition(wiringSpec.anchorNodeId, anchorSide);
+
   const draft = document.createElementNS("http://www.w3.org/2000/svg", "path");
   draft.setAttribute("class", "edge-draft");
-  draft.setAttribute("d", bezierPath(p1.x, p1.y, p1.x + 10, p1.y));
+  draft.setAttribute("d", bezierPath(pAnchor.x, pAnchor.y, pAnchor.x + 10, pAnchor.y));
   draft.setAttribute("marker-end", "url(#arrow-active)");
   edgeLayer.appendChild(draft);
   state.draftPathEl = draft;
 
   function onMove(ev) {
     const rect = graphCanvas.getBoundingClientRect();
-    const x2 = ev.clientX - rect.left + graphCanvas.scrollLeft;
-    const y2 = ev.clientY - rect.top + graphCanvas.scrollTop;
-    draft.setAttribute("d", bezierPath(p1.x, p1.y, x2, y2));
+    const mx = ev.clientX - rect.left + graphCanvas.scrollLeft;
+    const my = ev.clientY - rect.top + graphCanvas.scrollTop;
+    if (wiringSpec.mode === "rewire-source") {
+      draft.setAttribute("d", bezierPath(mx, my, pAnchor.x, pAnchor.y));
+    } else {
+      draft.setAttribute("d", bezierPath(pAnchor.x, pAnchor.y, mx, my));
+    }
   }
 
   function onUp() {
@@ -588,8 +644,40 @@ function startWiring(fromNodeId) {
   window.addEventListener("mouseup", onUp);
 }
 
+function completeWiringOnNode(nodeId, droppedSide) {
+  if (!state.wiring) return;
+  const { mode, anchorNodeId, edgeId } = state.wiring;
+  if (nodeId === anchorNodeId) {
+    cancelWiring();
+    return;
+  }
+
+  if (mode === "new" && droppedSide === "in") {
+    addEdge(anchorNodeId, nodeId);
+  } else if (mode === "rewire-target" && droppedSide === "in") {
+    const edge = state.graph.edges.find((e) => e.id === edgeId);
+    if (edge) {
+      const dup = state.graph.edges.some(
+        (e) => e.id !== edgeId && e.source === edge.source && e.target === nodeId
+      );
+      if (!dup) edge.target = nodeId;
+    }
+    renderEdges();
+  } else if (mode === "rewire-source" && droppedSide === "out") {
+    const edge = state.graph.edges.find((e) => e.id === edgeId);
+    if (edge) {
+      const dup = state.graph.edges.some(
+        (e) => e.id !== edgeId && e.source === nodeId && e.target === edge.target
+      );
+      if (!dup) edge.source = nodeId;
+    }
+    renderEdges();
+  }
+  cancelWiring();
+}
+
 function cancelWiring() {
-  state.wiringFrom = null;
+  state.wiring = null;
   if (state.draftPathEl && state.draftPathEl.parentNode) {
     state.draftPathEl.parentNode.removeChild(state.draftPathEl);
   }
@@ -634,9 +722,11 @@ function addEdge(source, target) {
 
 function selectNode(nodeId) {
   state.selectedNodeId = nodeId;
+  if (nodeId) state.selectedEdgeId = null;
   document.querySelectorAll(".graph-node").forEach((el) => {
     el.classList.toggle("selected", el.dataset.nodeId === nodeId);
   });
+  renderEdges();
   renderInspector();
 }
 
@@ -941,7 +1031,14 @@ function setMetrics(items) {
     .join("");
 }
 
-function drawLineChart(canvas, values, color = "#38bdf8") {
+function formatAxisVal(v, scientific) {
+  if (scientific) {
+    return v === 0 ? "0.00e+0" : v.toExponential(2);
+  }
+  return v.toFixed(2);
+}
+
+function drawLineChart(canvas, values, color = "#38bdf8", scientific = false) {
   const ctx = canvas.getContext("2d");
   const w = canvas.width;
   const h = canvas.height;
@@ -949,41 +1046,53 @@ function drawLineChart(canvas, values, color = "#38bdf8") {
 
   if (!values || values.length < 2) {
     ctx.fillStyle = "#64748b";
-    ctx.font = "12px Inter, sans-serif";
+    ctx.font = "11px Inter, sans-serif";
     ctx.fillText("Train or step to record curve...", 14, h / 2);
     return;
   }
 
   const minV = Math.min(...values);
   const maxV = Math.max(...values);
-  const span = Math.max(1e-6, maxV - minV);
-  const pad = 16;
+  const span = Math.max(1e-12, maxV - minV);
+  const leftPad = scientific ? 64 : 44;
+  const rightPad = 12;
+  const topPad = 12;
+  const botPad = 12;
+  const plotW = w - leftPad - rightPad;
+  const plotH = h - topPad - botPad;
 
-  ctx.strokeStyle = "#1e293b";
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= 3; i++) {
-    const y = pad + ((h - 2 * pad) * i) / 3;
+  // Horizontal grid lines + y-axis ticks
+  ctx.font = "9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i <= 2; i++) {
+    const frac = i / 2;
+    const y = topPad + plotH * frac;
+    const tickVal = maxV - span * frac;
+
+    ctx.strokeStyle = "#1a2234";
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(pad, y);
-    ctx.lineTo(w - pad, y);
+    ctx.moveTo(leftPad, y);
+    ctx.lineTo(w - rightPad, y);
     ctx.stroke();
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(formatAxisVal(tickVal, scientific), leftPad - 6, y);
   }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
 
   ctx.strokeStyle = color;
   ctx.lineWidth = 2;
   ctx.beginPath();
   values.forEach((v, i) => {
-    const x = pad + ((w - 2 * pad) * i) / (values.length - 1);
-    const y = h - pad - ((h - 2 * pad) * (v - minV)) / span;
+    const x = leftPad + (plotW * i) / (values.length - 1);
+    const y = topPad + plotH * (1 - (v - minV) / span);
     if (i === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   });
   ctx.stroke();
-
-  ctx.fillStyle = "#94a3b8";
-  ctx.font = "10px Inter, sans-serif";
-  ctx.fillText(maxV.toFixed(3), 4, 12);
-  ctx.fillText(minV.toFixed(3), 4, h - 4);
 }
 
 // ---------- MLP Visualization ----------
@@ -992,7 +1101,7 @@ function renderMlpViz(data) {
   const m = data.model;
   setMetrics([
     ["Epoch", m.epoch],
-    ["MSE Loss", m.loss !== null ? m.loss.toFixed(4) : "—"],
+    ["MSE Loss", m.loss !== null ? m.loss.toExponential(2) : "—"],
     ["Accuracy", `${(m.accuracy * 100).toFixed(1)}%`],
   ]);
 
@@ -1117,7 +1226,7 @@ function renderMlpViz(data) {
     }
   }
 
-  drawLineChart(document.getElementById("mlp-loss"), m.loss_history, "#818cf8");
+  drawLineChart(document.getElementById("mlp-loss"), m.loss_history, "#818cf8", true);
 }
 
 // ---------- Kohonen SOM Visualization ----------
@@ -1237,7 +1346,7 @@ function renderKohonenViz(data) {
     }
   }
 
-  drawLineChart(document.getElementById("som-qe"), m.qe_history, "#f59e0b");
+  drawLineChart(document.getElementById("som-qe"), m.qe_history, "#f59e0b", true);
 }
 
 // ---------- Hopfield Visualization ----------
@@ -1408,9 +1517,15 @@ async function init() {
   });
 
   window.addEventListener("keydown", (ev) => {
-    if ((ev.key === "Delete" || ev.key === "Backspace") && state.selectedNodeId) {
+    if (ev.key === "Delete" || ev.key === "Backspace") {
       if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
-      deleteNode(state.selectedNodeId);
+      if (state.selectedNodeId) {
+        deleteNode(state.selectedNodeId);
+      } else if (state.selectedEdgeId) {
+        state.graph.edges = state.graph.edges.filter((e) => e.id !== state.selectedEdgeId);
+        state.selectedEdgeId = null;
+        renderEdges();
+      }
     }
   });
 

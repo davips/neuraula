@@ -231,7 +231,7 @@ class KohonenSOM(NeuralNetwork):
             "learning_rate": round(self.current_lr, 4),
             "sigma": round(self.current_sigma, 4),
             "quantization_error": round(self.qe_history[-1], 5) if self.qe_history else None,
-            "qe_history": [round(v, 5) for v in self.qe_history[-300:]],
+            "qe_history": [float(f"{v:.6g}") for v in self.qe_history[-300:]],
             "weights": np.round(self.weights, 4).tolist(),
             "u_matrix": np.round(self.u_matrix(), 4).tolist(),
             "last_bmu": list(self.last_bmu) if self.last_bmu is not None else None,
