@@ -56,12 +56,20 @@ def save_oauth_client_config(source: str, data_dir: Path | None = None) -> Path:
         client_id = str(block.get("client_id", "")).strip()
         client_secret = str(block.get("client_secret", "")).strip()
     else:
+        if source.strip().lower().endswith(".json") or "/" in source or "\\" in source:
+            raise FileNotFoundError(
+                f"OAuth credentials file not found: {candidate_path}. "
+                "Download your OAuth client JSON from Google Cloud Console and pass its real path."
+            )
         parts = source.strip().split(":", 1)
         client_id = parts[0].strip()
         client_secret = parts[1].strip() if len(parts) > 1 else ""
 
-    if not client_id:
-        raise ValueError("Could not find a non-empty client_id.")
+    if not client_id or not client_id.endswith(".apps.googleusercontent.com"):
+        raise ValueError(
+            f"Invalid Google OAuth client_id ({client_id!r}). "
+            "Expected a value ending in '.apps.googleusercontent.com' or a path to client_secret_*.json."
+        )
 
     target.write_text(
         json.dumps({"client_id": client_id, "client_secret": client_secret}, indent=2),
