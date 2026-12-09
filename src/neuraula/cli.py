@@ -1,4 +1,4 @@
-"""Command-line interface for launching and benchmarking the NeurAula studio."""
+"""Command-line interface for launching, configuring, and benchmarking NeurAula."""
 
 from __future__ import annotations
 
@@ -61,35 +61,55 @@ def _run_bench() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="neuraula",
-        description="NeurAula — Visual node-graph studio for MLP, Kohonen SOM, and Hopfield networks.",
+        description="NeurAula — Visual node-graph studio for neural networks.",
     )
     sub = parser.add_subparsers(dest="command")
 
     serve_cmd = sub.add_parser("serve", help="Start the NeurAula graphical web studio.")
     serve_cmd.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     serve_cmd.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
-    serve_cmd.add_argument("--reload", action="store_true", help="Enable auto-reload for dev.")
+    serve_cmd.add_argument(
+        "--no-reload",
+        action="store_true",
+        help="Disable automatic reload when package source files change.",
+    )
     serve_cmd.add_argument(
         "--google-client-id",
         default="",
-        help="Optional Google OAuth2 Web Client ID for Google Drive sync.",
+        help="Optional Google OAuth2 Client ID for 1-click Google Drive login.",
     )
 
-    sub.add_parser("bench", help="Run a quick headless benchmark of MLP, Kohonen SOM, and Hopfield.")
+    auth_cmd = sub.add_parser(
+        "auth-setup",
+        help="Register a Google OAuth client_secret.json (or CLIENT_ID) once on this host.",
+    )
+    auth_cmd.add_argument(
+        "source",
+        help="Path to downloaded Google OAuth client_secret_*.json (Desktop or Web) or CLIENT_ID",
+    )
+
+    sub.add_parser("bench", help="Run a headless benchmark of MLP, Kohonen SOM, and Hopfield.")
 
     args = parser.parse_args(argv)
     if args.command == "bench":
         return _run_bench()
 
+    if args.command == "auth-setup":
+        from neuraula.web.storage_and_oauth import save_oauth_client_config
+
+        saved_path = save_oauth_client_config(args.source)
+        print(f"Saved host Google OAuth configuration to {saved_path}")
+        return 0
+
     if args.command in (None, "serve"):
         host = getattr(args, "host", "127.0.0.1")
         port = getattr(args, "port", 8000)
-        reload_flag = getattr(args, "reload", False)
+        no_reload = getattr(args, "no_reload", False)
         g_cid = getattr(args, "google_client_id", "")
         if g_cid:
             os.environ["NEURAULA_GOOGLE_CLIENT_ID"] = g_cid
         print(f"Starting NeurAula Visual Studio at http://{host}:{port}")
-        uvicorn.run("neuraula.web.app:app", host=host, port=port, reload=reload_flag)
+        uvicorn.run("neuraula.web.app:app", host=host, port=port, reload=not no_reload)
         return 0
 
     parser.print_help()

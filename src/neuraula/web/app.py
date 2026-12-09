@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import os
+import html
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from neuraula.graph.compiler import (
@@ -23,25 +23,29 @@ from neuraula.graph.schema import (
     GraphSpec,
     HopfieldRecallRequest,
     HopfieldStateRequest,
+    NetExecutionSaveRequest,
     PredictRequest,
+    ProjectAutoSaveRequest,
     SessionRestoreRequest,
     TrainRequest,
 )
 from neuraula.models.hopfield import HopfieldNetwork
 from neuraula.models.kohonen import KohonenSOM
 from neuraula.models.mlp import MLP
+from neuraula.web.storage_and_oauth import ProjectStoreAndDriveSync
 
 STATIC_DIR = Path(__file__).parent / "static"
 
 
-def create_app() -> FastAPI:
+def create_app(data_dir: Path | None = None) -> FastAPI:
     """Create and configure the NeurAula FastAPI application."""
     application = FastAPI(
         title="NeurAula Studio",
-        description="Interactive visual node-graph studio for MLP, Kohonen SOM, and Hopfield networks.",
-        version="0.2.0",
+        description="Interactive visual node-graph studio for neural networks.",
+        version="0.3.0",
     )
     sessions = SessionManager()
+    store = ProjectStoreAndDriveSync(data_dir=data_dir)
 
     if STATIC_DIR.exists():
         application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -56,9 +60,178 @@ def create_app() -> FastAPI:
     @application.get("/api/config")
     def get_config() -> dict[str, Any]:
         return {
-            "google_client_id": os.environ.get("NEURAULA_GOOGLE_CLIENT_ID", "").strip(),
-            "version": "0.2.0",
+            "version": "0.3.0",
+            "auth": store.auth_status(),
         }
+
+    # ---------- Google OAuth 2.0 + PKCE Endpoints ----------
+
+    @application.get("/api/auth/google/status")
+    def google_auth_status() -> dict[str, Any]:
+        return store.auth_status()
+
+    @application.post("/api/auth/google/logout")
+    def google_auth_logout() -> dict[str, Any]:
+        store.logout()
+        return store.auth_status()
+
+    @application.get("/api/auth/google/login", include_in_schema=False)
+    def google_auth_login(request: Request) -> Any:
+        redirect_uri = str(request.url_for("google_auth_callback"))
+        try:
+            auth_url = store.start_oauth_flow(redirect_uri=redirect_uri)
+        except ValueError:
+            return HTMLResponse(
+                status_code=200,
+                content="""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Google Sign-In</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0a0e17; color: #f8fafc; padding: 28px; line-height: 1.5; }
+  code { background: #161f33; padding: 2px 6px; border-radius: 4px; color: #38bdf8; }
+  .box { max-width: 460px; margin: 24px auto; background: #121826; border: 1px solid #334155; border-radius: 10px; padding: 20px; }
+  button { margin-top: 14px; padding: 8px 16px; border-radius: 6px; border: none; background: #2563eb; color: #fff; font-weight: 700; cursor: pointer; }
+</style></head>
+<body><div class="box">
+  <h3 style="margin-top:0">Host Google OAuth App Not Registered Yet</h3>
+  <p>NeurAula is already auto-saving your graph and config locally on every change.</p>
+  <p>To enable 1-click Gmail/Google Drive login on this server, register the app's OAuth client once on the host:</p>
+  <p><code>poetry run neuraula auth-setup client_secret.json</code></p>
+  <button onclick="window.close()">Close Window</button>
+</div></body></html>""",
+            )
+        return RedirectResponse(url=auth_url)
+
+    @application.get("/api/auth/google/callback", include_in_schema=False)
+    def google_auth_callback(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+        if error or not code:
+            msg = html.escape(error or "Authorization cancelled.")
+            return HTMLResponse(
+                content=f"<html><body style='font-family:sans-serif;background:#0a0e17;color:#fff;padding:24px;'>"
+                f"<h3>Google Sign-In did not complete</h3><p>{msg}</p>"
+                f"<script>setTimeout(()=>window.close(), 2200);</script></body></html>"
+            )
+        try:
+            status = store.complete_oauth_callback(code=code, state_token=state)
+        except Exception as exc:  # noqa: BLE001
+            err_msg = html.escape(str(exc))
+            return HTMLResponse(
+                status_code=400,
+                content=f"<html><body style='font-family:sans-serif;background:#0a0e17;color:#fff;padding:24px;'>"
+                f"<h3>Google Sign-In Error</h3><p>{err_msg}</p></body></html>",
+            )
+        email_js = html.escape(str(status.get("email") or "Google Drive"))
+        return HTMLResponse(
+            content=f"""<!DOCTYPE html>
+<html><body style="font-family:system-ui,sans-serif;background:#0a0e17;color:#f8fafc;padding:28px;text-align:center;">
+  <h3>Signed in as {email_js}</h3>
+  <p>Current state synced to Google Drive. Closing window...</p>
+  <script>
+    if (window.opener) {{
+      window.opener.postMessage({{ type: "neuraula-google-auth-ok", email: "{email_js}" }}, "*");
+    }}
+    window.close();
+  </script>
+</body></html>"""
+        )
+
+    # ---------- Automatic Graph/Config Persistence & Net Execution State Save ----------
+
+    @application.post("/api/projects/autosave")
+    def autosave_project(req: ProjectAutoSaveRequest) -> dict[str, Any]:
+        req.graph.name = req.name
+        payload = {
+            "schema_version": "1.1",
+            "name": req.name,
+            "includes_weights": False,
+            "ui_config": req.ui_config,
+            "graph": req.graph.model_dump(),
+            "dataset_table": req.dataset_table.model_dump() if req.dataset_table else None,
+        }
+        filename = store.save_local_project(payload, is_execution_state=False)
+        drive_file_id = None
+        drive_error = None
+        if store.auth_status()["signed_in"]:
+            try:
+                drive_file_id = store.upload_to_drive(payload, is_execution_state=False)
+            except RuntimeError as exc:
+                drive_error = str(exc)
+        return {
+            "status": "ok",
+            "filename": filename,
+            "saved_to_drive": drive_file_id is not None,
+            "drive_error": drive_error,
+        }
+
+    @application.post("/api/projects/save-execution")
+    def save_net_execution_state(req: NetExecutionSaveRequest) -> dict[str, Any]:
+        """Save full execution state (weights, neuron states, epoch/history) of a running or run network."""
+        req.graph.name = req.name
+        session = None
+        if req.session_id:
+            try:
+                session = sessions.get(req.session_id)
+            except KeyError:
+                session = None
+
+        # Never fail with 404 Not Found — if session wasn't built or expired, build it seamlessly!
+        if session is None:
+            try:
+                if req.dataset_table is not None:
+                    for n in req.graph.nodes:
+                        if n.type in ("dataset", "pattern_bank"):
+                            n.params["custom_table"] = req.dataset_table.model_dump()
+                            break
+                session = sessions.create(req.graph)
+            except (GraphCompilationError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        exported = session.export_full_state()
+        exported["name"] = req.name
+        exported["ui_config"] = req.ui_config
+
+        filename = store.save_local_project(exported, is_execution_state=True)
+        drive_file_id = None
+        drive_error = None
+        if store.auth_status()["signed_in"]:
+            try:
+                drive_file_id = store.upload_to_drive(exported, is_execution_state=True)
+            except RuntimeError as exc:
+                drive_error = str(exc)
+
+        return {
+            "status": "ok",
+            "session_id": session.session_id,
+            "filename": filename,
+            "saved_to_drive": drive_file_id is not None,
+            "drive_error": drive_error,
+            "state": session.state_payload(),
+        }
+
+    @application.get("/api/projects")
+    def list_saved_projects() -> dict[str, Any]:
+        local_items = store.list_local_projects()
+        drive_items: list[dict[str, Any]] = []
+        if store.auth_status()["signed_in"]:
+            try:
+                drive_items = store.list_drive_projects()
+            except RuntimeError:
+                drive_items = []
+        return {
+            "latest_autosave": store.get_latest_autosave(),
+            "drive": drive_items,
+            "local": local_items,
+        }
+
+    @application.get("/api/projects/{source}/{item_id}")
+    def load_saved_project(source: str, item_id: str) -> dict[str, Any]:
+        try:
+            if source == "drive":
+                return store.load_drive_project(item_id)
+            return store.load_local_project(item_id)
+        except (FileNotFoundError, RuntimeError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    # ---------- Presets, Datasets & Neural Execution Sessions ----------
 
     @application.get("/api/presets")
     def list_presets() -> dict[str, Any]:

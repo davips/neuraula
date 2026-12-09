@@ -2,7 +2,7 @@
 
 const STAGE_WIDTH = 1300;
 const STAGE_HEIGHT = 780;
-const DRIVE_FOLDER_NAME = "NeurAula";
+const SCHEMA_VERSION = "1.1";
 
 const state = {
   presets: [],
@@ -11,97 +11,75 @@ const state = {
   selectedEdgeId: null,
   sessionId: null,
   sessionData: null,
-  datasetTable: null, // { columns: [], rows: [[]], has_target: bool, row_labels?: [] }
+  datasetTable: null,
   isPlaying: false,
   playTimer: null,
-  wiring: null, // { mode: "new"|"rewire-target"|"rewire-source", anchorNodeId, edgeId?, hoveredNodeId? }
+  wiring: null,
   draftPathEl: null,
   nodeCounter: 1,
   theme: localStorage.getItem("neuraula_theme") || "dark",
   zoom: 1.0,
   scrollZoomEnabled: localStorage.getItem("neuraula_scroll_zoom") !== "false",
-  chartViews: {}, // canvasId -> { zoom: 1, centerFrac: 0.5 }
-  drive: {
-    clientId: localStorage.getItem("neuraula_google_client_id") || "",
-    accessToken: null,
-    userEmail: null,
-    folderId: null,
-    fileIdByName: {}, // filename -> drive fileId
-    autoSaveTimer: null,
-    isSaving: false,
+  chartViews: {},
+  auth: {
+    signedIn: false,
+    email: null,
   },
+  autoSaveTimer: null,
 };
 
-// Palette block templates — ALL neural architectures share type: "neuron"
+// Palette templates: uniform Neuron (1) & Neuron Bag (N) + reusable algorithmic operators
 const PALETTE_TEMPLATES = {
   neuron_single: {
     type: "neuron",
     label: "Neuron",
-    params: { units: 1, rule: "perceptron", activation: "tanh" },
+    params: { units: 1, activation: "tanh" },
   },
   neuron_bag: {
     type: "neuron",
-    label: "Neuron Bag",
-    params: { units: 6, rule: "perceptron", activation: "tanh" },
+    label: "Bag",
+    params: { units: 6, activation: "tanh" },
   },
-  input_bag: {
-    type: "neuron",
-    label: "Input Bag",
-    params: { units: 2, rule: "input", activation: "linear" },
+  pattern_matcher: {
+    type: "pattern_matcher",
+    label: "Pattern Matcher",
+    params: { metric: "euclidean", competition: "wta", learning_rate: 0.5 },
   },
-  som_bag: {
-    type: "neuron",
-    label: "Kohonen Bag",
-    params: {
-      units: 64,
-      rows: 8,
-      cols: 8,
-      rule: "competitive",
-      activation: "distance",
-      learning_rate: 0.5,
-      neighborhood: "gaussian",
-    },
+  neighborhood: {
+    type: "neighborhood",
+    label: "Neighborhood",
+    params: { neighborhood: "gaussian", learning_rate: 0.5 },
   },
-  hopfield_bag: {
-    type: "neuron",
-    label: "Hopfield Bag",
-    selfLoop: true,
-    params: {
-      units: 25,
-      rows: 5,
-      cols: 5,
-      rule: "hopfield",
-      activation: "sign",
-      initial_noise: 0.24,
-      seed: 42,
-    },
+  hebbian_rule: {
+    type: "hebbian_rule",
+    label: "Hebbian Rule",
+    params: { rule: "outer_product", initial_noise: 0.24, seed: 42 },
+  },
+  backprop_rule: {
+    type: "backprop_rule",
+    label: "Error / Backprop",
+    params: { loss: "mse", learning_rate: 0.45, momentum: 0.5 },
   },
   dataset: {
     type: "dataset",
     label: "Dataset",
     params: { dataset: "xor", n_samples: 120, noise: 0.08, seed: 42 },
   },
-  pattern_bank: {
-    type: "pattern_bank",
-    label: "Pattern Bank",
-    params: { patterns: ["T", "X", "O"] },
-  },
-  visualizer: {
-    type: "visualizer",
-    label: "Visualizer",
-    params: {},
-  },
 };
 
 const NODE_IO = {
   dataset: { hasIn: false, hasOut: true, label: "Dataset" },
-  pattern_bank: { hasIn: false, hasOut: true, label: "Pattern Bank" },
+  pattern_bank: { hasIn: false, hasOut: true, label: "Dataset" },
   neuron: { hasIn: true, hasOut: true, label: "Neuron" },
-  input_layer: { hasIn: true, hasOut: true, label: "Input" },
+  pattern_matcher: { hasIn: true, hasOut: true, label: "Pattern Matcher", icon: "⌖" },
+  neighborhood: { hasIn: true, hasOut: true, label: "Neighborhood", icon: "◎" },
+  hebbian_rule: { hasIn: true, hasOut: true, label: "Hebbian Rule", icon: "⇄" },
+  backprop_rule: { hasIn: true, hasOut: true, label: "Error / Backprop", icon: "∇" },
+  input_layer: { hasIn: true, hasOut: true, label: "Bag" },
   dense_layer: { hasIn: true, hasOut: true, label: "Bag" },
-  output_layer: { hasIn: true, hasOut: true, label: "Output" },
-  kohonen_grid: { hasIn: true, hasOut: true, label: "Kohonen Bag" },
-  hopfield_memory: { hasIn: true, hasOut: true, label: "Hopfield Bag" },
+  output_layer: { hasIn: true, hasOut: true, label: "Neuron" },
+  kohonen_grid: { hasIn: true, hasOut: true, label: "Bag" },
+  hopfield_memory: { hasIn: true, hasOut: true, label: "Bag" },
   visualizer: { hasIn: true, hasOut: false, label: "Visualizer" },
 };
 
@@ -158,7 +136,6 @@ function getThemeColors() {
     canvasBg: isLight ? "#ffffff" : "#000000",
     gridLine: isLight ? "#cbd5e1" : "#243047",
     axisText: isLight ? "#090d16" : "#f1f5f9",
-    subText: isLight ? "#1e293b" : "#dbeafe",
     pointStroke: isLight ? "#090d16" : "#050811",
     neuronStroke: isLight ? "#0f172a" : "#f8fafc",
     dataScatter: isLight ? "rgba(15, 23, 42, 0.58)" : "rgba(226, 232, 240, 0.62)",
@@ -175,8 +152,6 @@ function applyTheme(theme) {
     renderVisualization(state.sessionData);
   }
 }
-
-// ---------- Utility & API ----------
 
 function showError(msg) {
   if (!msg) {
@@ -217,14 +192,21 @@ async function api(url, method = "GET", body = null) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(url, opts);
-  const data = await res.json();
+  let data = {};
+  try {
+    data = await res.json();
+  } catch (_e) {
+    data = {};
+  }
   if (!res.ok) {
-    throw new Error(data.detail || `Request failed (${res.status})`);
+    const err = new Error(data.detail || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
 
-// ---------- Universal Neuron / Bag Helpers ----------
+// ---------- Node Type Classification ----------
 
 function isNeuralType(type) {
   return (
@@ -237,11 +219,13 @@ function isNeuralType(type) {
   );
 }
 
-function getNodeRule(node) {
-  if (node.type === "kohonen_grid") return "competitive";
-  if (node.type === "hopfield_memory") return "hopfield";
-  if (node.type === "input_layer") return node.params?.rule || "input";
-  return node.params?.rule || "perceptron";
+function isOperatorType(type) {
+  return (
+    type === "pattern_matcher" ||
+    type === "neighborhood" ||
+    type === "hebbian_rule" ||
+    type === "backprop_rule"
+  );
 }
 
 function getNodeUnits(node) {
@@ -253,19 +237,31 @@ function getNodeUnits(node) {
   return 1;
 }
 
-function getPrimarySelectedNode() {
-  if (state.selectedNodeIds.size === 0) return null;
-  const firstId = Array.from(state.selectedNodeIds)[0];
-  return state.graph.nodes.find((n) => n.id === firstId) || null;
+function getOperatorSubtitle(node) {
+  const p = node.params || {};
+  if (node.type === "pattern_matcher") {
+    return `${p.metric || "euclidean"} · ${(p.competition || "wta").toUpperCase()}`;
+  }
+  if (node.type === "neighborhood") {
+    return `${p.neighborhood || "gaussian"} · lr=${p.learning_rate ?? 0.5}`;
+  }
+  if (node.type === "hebbian_rule") {
+    return `ΔW ∝ x·yᵀ`;
+  }
+  if (node.type === "backprop_rule") {
+    return `${(p.loss || "mse").toUpperCase()} · lr=${p.learning_rate ?? 0.45}`;
+  }
+  return "";
 }
 
 // ---------- Coordinate & Zoom Management ----------
 
 function clientToStage(clientX, clientY) {
   const rect = graphCanvas.getBoundingClientRect();
-  const sx = (clientX - rect.left + graphCanvas.scrollLeft) / state.zoom;
-  const sy = (clientY - rect.top + graphCanvas.scrollTop) / state.zoom;
-  return { x: sx, y: sy };
+  return {
+    x: (clientX - rect.left + graphCanvas.scrollLeft) / state.zoom,
+    y: (clientY - rect.top + graphCanvas.scrollTop) / state.zoom,
+  };
 }
 
 function setGraphZoom(nextZoom, pivotClientX = null, pivotClientY = null) {
@@ -315,8 +311,11 @@ function getLayerIndexInMlp(nodeId) {
     seen.add(cur);
     for (const e of state.graph.edges) {
       if (e.source === cur && e.source !== e.target) {
-        depth[e.target] = Math.max(depth[e.target] || 0, (depth[cur] || 0) + 1);
-        q.push(e.target);
+        const dst = state.graph.nodes.find((n) => n.id === e.target);
+        if (dst && !isOperatorType(dst.type)) {
+          depth[e.target] = Math.max(depth[e.target] || 0, (depth[cur] || 0) + 1);
+          q.push(e.target);
+        }
       }
     }
   }
@@ -334,10 +333,18 @@ function getNodeActivityMean(node) {
     const acts = idx >= 0 && m.neuron_activations ? m.neuron_activations[idx] || [] : [];
     return acts.length ? acts.reduce((a, b) => a + b, 0) / acts.length : null;
   }
-  if (kind === "hopfield" && getNodeRule(node) === "hopfield" && Array.isArray(m.state)) {
+  if (kind === "hopfield" && Array.isArray(m.state)) {
     return m.state.reduce((a, b) => a + b, 0) / Math.max(1, m.state.length);
   }
   return null;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function renderGraph() {
@@ -355,51 +362,60 @@ function renderGraph() {
     );
 
     if (isNeuralType(node.type)) {
+      // Uniform Neuron (1) & Ordinary Neuron Bag (N) — zero distinction between MLP, SOM, Hopfield!
       const count = getNodeUnits(node);
       const isBag = count > 1;
-      const rule = getNodeRule(node);
-      el.className = `graph-node node-circle ${isBag ? "node-bag" : "node-single"} rule-${rule}${
+      el.className = `graph-node node-circle ${isBag ? "node-bag" : "node-single"}${
         isSelected ? " selected" : ""
       }`;
 
       const actVal = getNodeActivityMean(node);
       const coreStyle = actVal != null ? activationStyle(actVal) : "";
-      let subBadge = node.params?.activation || "tanh";
-      if (rule === "input") subBadge = "in";
-      else if (rule === "competitive") {
-        const r = node.params?.rows;
-        const c = node.params?.cols;
-        subBadge = r && c && r * c === count ? `${r}×${c}` : "SOM";
-      } else if (rule === "hopfield") {
-        subBadge = "hop";
-      }
+      const actLabel = node.params?.activation || "tanh";
+      const r = node.params?.rows;
+      const c = node.params?.cols;
+      const shapeCaption = isBag && r && c && r * c === count ? `${r}×${c} · ${actLabel}` : actLabel;
 
       const innerHtml = isBag
-        ? `<div class="circle-count">${count}</div><div class="circle-act">${subBadge}</div>`
+        ? `<div class="circle-count">${count}</div><div class="circle-act">${escapeHtml(actLabel)}</div>`
         : `<div class="circle-core" style="${coreStyle}"></div>`;
 
       el.innerHTML = `
         <button class="soma-delete" title="Delete block">&times;</button>
-        <div class="circle-top-caption">${escapeHtml(node.label || io.label)}</div>
+        <div class="circle-top-caption">${escapeHtml(node.label || (isBag ? `Bag (${count})` : "Neuron"))}</div>
         ${innerHtml}
         <div class="circle-bottom-controls">
-          <span class="circle-bottom-caption">${escapeHtml(subBadge)}</span>
+          <span class="circle-bottom-caption">${escapeHtml(shapeCaption)}</span>
           <div class="layer-stepper">
             <button class="mini-btn" data-step-units="-1" title="Decrease neurons">−</button>
             <button class="mini-btn" data-step-units="1" title="Increase neurons">+</button>
           </div>
         </div>
       `;
+    } else if (isOperatorType(node.type)) {
+      el.className = `graph-node node-operator op-${node.type}${isSelected ? " selected" : ""}`;
+      el.innerHTML = `
+        <button class="soma-delete" title="Delete element">&times;</button>
+        <span class="op-icon">${io.icon || "◈"}</span>
+        <div class="op-text">
+          <span class="op-title">${escapeHtml(node.label || io.label)}</span>
+          <span class="op-sub">${escapeHtml(getOperatorSubtitle(node))}</span>
+        </div>
+      `;
     } else {
       el.className = "graph-node node-card" + (isSelected ? " selected" : "");
       const p = node.params || {};
       let body = "Live plots &amp; metrics";
-      if (node.type === "dataset") {
-        const rCount = p.custom_table?.rows?.length ?? state.datasetTable?.rows?.length ?? p.n_samples ?? 120;
-        const cCount = p.custom_table?.columns?.length ?? state.datasetTable?.columns?.length ?? "—";
-        body = `<strong>${escapeHtml(p.dataset || "custom")}</strong> · ${rCount}×${cCount}`;
-      } else if (node.type === "pattern_bank") {
-        body = `Patterns: <strong>${escapeHtml((p.patterns || []).join(", ") || "custom")}</strong>`;
+      if (node.type === "dataset" || node.type === "pattern_bank") {
+        const rCount =
+          p.custom_table?.rows?.length ?? state.datasetTable?.rows?.length ?? p.n_samples ?? "—";
+        const cCount =
+          p.custom_table?.columns?.length ?? state.datasetTable?.columns?.length ?? "—";
+        const dsTitle =
+          node.type === "pattern_bank" || p.dataset === "hopfield_patterns"
+            ? `patterns (${(p.patterns || ["T", "X", "O"]).join(",")})`
+            : p.dataset || "custom";
+        body = `<strong>${escapeHtml(dsTitle)}</strong> · ${rCount}×${cCount}`;
       }
 
       el.innerHTML = `
@@ -420,13 +436,12 @@ function renderGraph() {
       const hasInc = incomingEdges.length > 0;
       pIn.className = "port port-in" + (hasInc ? " occupied" : "");
       pIn.title = hasInc
-        ? "Input port — drag to move incoming connection tip to another neuron/bag"
+        ? "Input port — drag to move incoming connection tip to another block"
         : "Input port — drop connection here";
       pIn.addEventListener("mousedown", (ev) => {
         ev.stopPropagation();
         ev.preventDefault();
         if (hasInc) {
-          // Pick selected incoming edge if any, else the most recent incoming edge
           const chosen =
             incomingEdges.find((e) => e.id === state.selectedEdgeId) ||
             incomingEdges[incomingEdges.length - 1];
@@ -445,7 +460,7 @@ function renderGraph() {
       const hasOut = outgoingEdges.length > 0;
       pOut.className = "port port-out" + (hasOut ? " occupied" : "");
       pOut.title = hasOut
-        ? "Output port — drag to add connection (Shift+drag to move outgoing connection origin)"
+        ? "Output port — drag to connect (or drop back onto this bag for recurrent feedback; Shift+drag to move source)"
         : "Output port — drag to connect";
       pOut.addEventListener("mousedown", (ev) => {
         ev.stopPropagation();
@@ -480,6 +495,7 @@ function renderGraph() {
         const delta = Number(btn.dataset.stepUnits);
         const cur = getNodeUnits(node);
         const next = Math.max(1, Math.min(256, cur + delta));
+        node.type = "neuron";
         node.params.units = next;
         if (node.params.rows && node.params.cols && node.params.rows * node.params.cols !== next) {
           delete node.params.rows;
@@ -502,11 +518,8 @@ function renderGraph() {
       }
       ev.stopPropagation();
       if (ev.shiftKey) {
-        if (state.selectedNodeIds.has(node.id)) {
-          state.selectedNodeIds.delete(node.id);
-        } else {
-          state.selectedNodeIds.add(node.id);
-        }
+        if (state.selectedNodeIds.has(node.id)) state.selectedNodeIds.delete(node.id);
+        else state.selectedNodeIds.add(node.id);
         updateSelectionHighlights();
         renderInspector();
       } else if (!state.selectedNodeIds.has(node.id)) {
@@ -522,21 +535,13 @@ function renderGraph() {
   renderEdges();
 }
 
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 function getNodeBounds(nodeId) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
   if (!node) return { x: 0, y: 0, w: 40, h: 40 };
   const el = nodeLayer.querySelector(`[data-node-id="${nodeId}"]`);
   const isNeural = isNeuralType(node.type);
-  const w = el ? el.offsetWidth : isNeural ? 40 : 132;
-  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 120 : 40) : 58;
+  const w = el ? el.offsetWidth : isNeural ? 40 : 124;
+  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 120 : 40) : 42;
   return { x: node.x, y: node.y, w, h };
 }
 
@@ -570,7 +575,7 @@ function getNeuronAnchors(nodeId, side) {
 }
 
 function bezierPath(x1, y1, x2, y2) {
-  const dx = Math.max(46, Math.abs(x2 - x1) * 0.52);
+  const dx = Math.max(44, Math.abs(x2 - x1) * 0.5);
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 
@@ -585,10 +590,7 @@ function renderEdges() {
   const somWeights = state.sessionData?.kind === "kohonen" ? state.sessionData.model.weights : null;
 
   for (const edge of state.graph.edges) {
-    if (state.wiring && state.wiring.edgeId === edge.id) {
-      // Hide the edge currently being dragged/rewired so the user sees the live draft clearly
-      continue;
-    }
+    if (state.wiring && state.wiring.edgeId === edge.id) continue;
 
     const srcNode = state.graph.nodes.find((n) => n.id === edge.source);
     const dstNode = state.graph.nodes.find((n) => n.id === edge.target);
@@ -597,7 +599,7 @@ function renderEdges() {
     const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
     g.setAttribute("class", "edge-group" + (edge.id === state.selectedEdgeId ? " edge-selected" : ""));
 
-    // Self-recurrent loop (e.g., Hopfield recurrent neurons/bag)
+    // Self-recurrent loop on any Neuron / Neuron Bag
     if (edge.source === edge.target) {
       const b = getNodeBounds(srcNode.id);
       const xOut = b.x + b.w;
@@ -610,8 +612,8 @@ function renderEdges() {
       strand.setAttribute("d", loopD);
       strand.setAttribute("class", "edge-strand");
       strand.setAttribute("stroke", "#ec4899");
-      strand.setAttribute("stroke-opacity", "0.9");
-      strand.setAttribute("stroke-width", "2.2");
+      strand.setAttribute("stroke-opacity", "0.92");
+      strand.setAttribute("stroke-width", "2.3");
       strand.setAttribute("marker-end", "url(#arrow)");
       g.appendChild(strand);
 
@@ -620,9 +622,9 @@ function renderEdges() {
       const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
       badge.setAttribute("class", "edge-badge");
       badge.innerHTML = `
-        <title>Recurrent lateral synapses (click to remove loop)</title>
-        <rect class="edge-badge-bg" x="${midX - 24}" y="${midY - 9}" width="48" height="18" rx="9" />
-        <text class="edge-badge-text" x="${midX}" y="${midY}">↻ Rec</text>
+        <title>Recurrent synaptic feedback loop (click to remove)</title>
+        <rect class="edge-badge-bg" x="${midX - 26}" y="${midY - 9}" width="52" height="18" rx="9" />
+        <text class="edge-badge-text" x="${midX}" y="${midY}">↻ Loop</text>
       `;
       badge.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -635,8 +637,10 @@ function renderEdges() {
       continue;
     }
 
-    const srcIsComp = isNeuralType(srcNode.type);
-    const dstIsComp = isNeuralType(dstNode.type);
+    const srcIsNeural = isNeuralType(srcNode.type);
+    const dstIsNeural = isNeuralType(dstNode.type);
+    const involvesPatternMatcher =
+      srcNode.type === "pattern_matcher" || dstNode.type === "pattern_matcher";
 
     const p1Center = getPortPosition(edge.source, "out");
     const p2Center = getPortPosition(edge.target, "in");
@@ -681,23 +685,25 @@ function renderEdges() {
         ty,
         "rewire-target",
         edge.source,
-        "Connection tip handle — drag to move destination to another neuron/bag"
+        "Connection tip handle — drag to move destination to another block"
       );
     };
 
-    if (srcIsComp && dstIsComp) {
+    // Draw distributed synaptic strands between Neuron Bags OR between a Neuron Bag and Pattern Matcher!
+    if ((srcIsNeural && dstIsNeural) || (involvesPatternMatcher && (srcIsNeural || dstIsNeural))) {
       const srcAnchors = getNeuronAnchors(edge.source, "out");
       const dstAnchors = getNeuronAnchors(edge.target, "in");
-      const mTotal = getNodeUnits(srcNode);
-      const nTotal = getNodeUnits(dstNode);
+      const mTotal = srcIsNeural ? getNodeUnits(srcNode) : 1;
+      const nTotal = dstIsNeural ? getNodeUnits(dstNode) : 1;
       const isFanIn = mTotal > 1 && nTotal === 1;
       const isFanOut = mTotal === 1 && nTotal > 1;
-      const dstRule = getNodeRule(dstNode);
-      const srcLayerIdx = getLayerIndexInMlp(srcNode.id);
+      const srcLayerIdx = srcIsNeural ? getLayerIndexInMlp(srcNode.id) : -1;
       const wMat =
-        mlpWeights && srcLayerIdx >= 0 && mlpWeights[srcLayerIdx] ? mlpWeights[srcLayerIdx] : null;
+        srcIsNeural && dstIsNeural && mlpWeights && srcLayerIdx >= 0 && mlpWeights[srcLayerIdx]
+          ? mlpWeights[srcLayerIdx]
+          : null;
       const flatSom =
-        somWeights && dstRule === "competitive" ? somWeights.flat() : null;
+        somWeights && srcNode.type === "pattern_matcher" && dstIsNeural ? somWeights.flat() : null;
 
       if (mTotal * nTotal > 1) {
         const env = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -716,20 +722,20 @@ function renderEdges() {
           strand.setAttribute("d", bezierPath(a1.x, a1.y, a2.x, a2.y));
           strand.setAttribute("class", "edge-strand");
 
-          let color =
-            dstRule === "competitive"
-              ? "#f59e0b"
-              : dstRule === "hopfield"
-                ? "#ec4899"
-                : isFanIn
-                  ? "#0284c7"
-                  : isFanOut
-                    ? "#7c3aed"
-                    : "#6366f1";
-          if (state.theme === "dark" && dstRule === "perceptron") {
-            color = isFanIn ? "#38bdf8" : isFanOut ? "#a78bfa" : "#818cf8";
-          }
-          let opacity = denseBus ? 0.42 : isFanIn || isFanOut ? 0.82 : 0.55;
+          let color = involvesPatternMatcher
+            ? "#f59e0b"
+            : state.theme === "dark"
+              ? isFanIn
+                ? "#38bdf8"
+                : isFanOut
+                  ? "#a78bfa"
+                  : "#818cf8"
+              : isFanIn
+                ? "#0284c7"
+                : isFanOut
+                  ? "#7c3aed"
+                  : "#4f46e5";
+          let opacity = denseBus ? 0.42 : isFanIn || isFanOut ? 0.82 : 0.56;
           let width = isFanIn || isFanOut ? 1.9 : 1.4;
 
           if (wMat && wMat[si] && wMat[si][di] != null) {
@@ -738,11 +744,11 @@ function renderEdges() {
             color = wv >= 0 ? "#10b981" : "#f43f5e";
             opacity = 0.35 + 0.65 * mag;
             width = 1.1 + 2.2 * mag;
-          } else if (flatSom && flatSom[di] && flatSom[di][si] != null) {
-            const wv = flatSom[di][si];
-            const mag = Math.min(1, Math.abs(wv));
-            opacity = 0.35 + 0.55 * mag;
-            width = 1.1 + 1.6 * mag;
+          } else if (flatSom && flatSom[di]) {
+            const vec = flatSom[di];
+            const mag = Math.min(1, Math.hypot(...vec) / 1.7);
+            opacity = 0.38 + 0.55 * mag;
+            width = 1.2 + 1.6 * mag;
           }
 
           strand.setAttribute("stroke", color);
@@ -767,13 +773,14 @@ function renderEdges() {
 
       addRewireHandles();
 
+      const prefix = involvesPatternMatcher ? "Match" : "FC";
       const labelText =
         mTotal * nTotal > 1
           ? isFanIn
-            ? `FC · ${mTotal}→1`
+            ? `${prefix} · ${mTotal}→1`
             : isFanOut
-              ? `FC · 1→${nTotal}`
-              : `FC · ${mTotal}×${nTotal}`
+              ? `${prefix} · 1→${nTotal}`
+              : `${prefix} · ${mTotal}×${nTotal}`
           : "×";
       const bw = mTotal * nTotal > 1 ? labelText.length * 6.5 + 14 : 20;
       const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
@@ -792,11 +799,16 @@ function renderEdges() {
       });
       g.appendChild(badge);
     } else {
+      let opColor = state.theme === "light" ? "#0d9488" : "#2dd4bf";
+      if (srcNode.type === "neighborhood" || dstNode.type === "neighborhood") opColor = "#eab308";
+      else if (srcNode.type === "hebbian_rule" || dstNode.type === "hebbian_rule") opColor = "#ec4899";
+      else if (srcNode.type === "backprop_rule" || dstNode.type === "backprop_rule") opColor = "#38bdf8";
+
       const strand = document.createElementNS("http://www.w3.org/2000/svg", "path");
       strand.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
       strand.setAttribute("class", "edge-strand");
-      strand.setAttribute("stroke", state.theme === "light" ? "#0d9488" : "#2dd4bf");
-      strand.setAttribute("stroke-opacity", "0.9");
+      strand.setAttribute("stroke", opColor);
+      strand.setAttribute("stroke-opacity", "0.92");
       strand.setAttribute("stroke-width", "2.3");
       strand.setAttribute("stroke-dasharray", "6 4");
       strand.setAttribute("marker-end", "url(#arrow)");
@@ -894,7 +906,6 @@ function startDragSelectedNodes(clickedNode, startEv) {
   window.addEventListener("mouseup", onUp);
 }
 
-// Ray-casting point-in-polygon check for arbitrary freehand lasso shapes
 function pointInPolygon(px, py, polygon) {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -941,9 +952,7 @@ function startFreehandLasso(startEv) {
 
       const nextSet = new Set(baseSet);
       for (const n of state.graph.nodes) {
-        if (nodeInsideLasso(n.id, points)) {
-          nextSet.add(n.id);
-        }
+        if (nodeInsideLasso(n.id, points)) nextSet.add(n.id);
       }
       state.selectedNodeIds = nextSet;
       updateSelectionHighlights();
@@ -955,13 +964,11 @@ function startFreehandLasso(startEv) {
     window.removeEventListener("mouseup", onUp);
     if (polyEl.parentNode) polyEl.parentNode.removeChild(polyEl);
 
-    if (points.length < 3) {
-      if (!additive) {
-        state.selectedNodeIds.clear();
-        state.selectedEdgeId = null;
-        updateSelectionHighlights();
-        renderEdges();
-      }
+    if (points.length < 3 && !additive) {
+      state.selectedNodeIds.clear();
+      state.selectedEdgeId = null;
+      updateSelectionHighlights();
+      renderEdges();
     }
     renderInspector();
   }
@@ -982,8 +989,8 @@ function findSnapTargetNode(stageX, stageY, wiringSpec) {
     if (targetSide === "in" && !io.hasIn) continue;
     if (targetSide === "out" && !io.hasOut) continue;
 
-    // Allow self-loop only on Hopfield neurons/bags
-    if (node.id === wiringSpec.anchorNodeId && getNodeRule(node) !== "hopfield") {
+    // Allow self-recurrent loops on any ordinary Neuron / Neuron Bag
+    if (node.id === wiringSpec.anchorNodeId && !isNeuralType(node.type)) {
       continue;
     }
 
@@ -996,6 +1003,11 @@ function findSnapTargetNode(stageX, stageY, wiringSpec) {
       stageY >= b.y - pad &&
       stageY <= b.y + b.h + pad;
     if (!inExpandedBox) continue;
+
+    // For self-loop, require hovering closer to the opposite port so dragging out doesn't immediately snap to self
+    if (node.id === wiringSpec.anchorNodeId) {
+      if (Math.hypot(stageX - port.x, stageY - port.y) > 22) continue;
+    }
 
     const dPort = Math.hypot(stageX - port.x, stageY - port.y);
     const dCenter = Math.hypot(stageX - (b.x + b.w / 2), stageY - (b.y + b.h / 2));
@@ -1014,7 +1026,9 @@ function setDropHighlight(nodeId, side) {
     el.classList.toggle("drop-target", match);
     el.querySelectorAll(".port").forEach((p) => {
       const sideMatch =
-        match && ((side === "in" && p.classList.contains("port-in")) || (side === "out" && p.classList.contains("port-out")));
+        match &&
+        ((side === "in" && p.classList.contains("port-in")) ||
+          (side === "out" && p.classList.contains("port-out")));
       p.classList.toggle("port-drop-target", sideMatch);
     });
   });
@@ -1070,7 +1084,7 @@ function completeWiringOnNode(nodeId, droppedSide) {
   if (!state.wiring) return;
   const { mode, anchorNodeId, edgeId } = state.wiring;
   const targetNode = state.graph.nodes.find((n) => n.id === nodeId);
-  const allowSelf = targetNode && getNodeRule(targetNode) === "hopfield";
+  const allowSelf = targetNode && isNeuralType(targetNode.type);
 
   if (nodeId === anchorNodeId && !allowSelf) {
     cancelWiring();
@@ -1118,8 +1132,6 @@ function cancelWiring() {
   state.draftPathEl = null;
 }
 
-// ---------- Graph Mutation ----------
-
 function addNodeFromTemplate(templateKey) {
   const tpl = PALETTE_TEMPLATES[templateKey];
   if (!tpl) return;
@@ -1134,12 +1146,9 @@ function addNodeFromTemplate(templateKey) {
     params: JSON.parse(JSON.stringify(tpl.params)),
   };
   state.graph.nodes.push(node);
-  if (tpl.selfLoop) {
-    state.graph.edges.push({ id: `e_rec_${id}`, source: id, target: id });
-  }
   selectNodes([id]);
   renderGraph();
-  if (tpl.type === "dataset" || tpl.type === "pattern_bank") {
+  if (tpl.type === "dataset") {
     refreshDatasetPreview();
   }
   markGraphChanged();
@@ -1161,21 +1170,21 @@ function deleteNodes(nodeIds) {
 
 function addEdge(source, target) {
   const dstNode = state.graph.nodes.find((n) => n.id === target);
-  if (source === target && (!dstNode || getNodeRule(dstNode) !== "hopfield")) return false;
+  if (source === target && (!dstNode || !isNeuralType(dstNode.type))) return false;
   const exists = state.graph.edges.some((e) => e.source === source && e.target === target);
   if (exists) return false;
   state.graph.edges.push({ id: `e_${source}_${target}_${Date.now().toString(36)}`, source, target });
   return true;
 }
 
-// ---------- Node Inspector (Single & Multi-Bag Batch Editing) ----------
+// ---------- Inspector (Uniform Neurons/Bags + Reusable Algorithmic Operators) ----------
 
 function renderInspector() {
   const selectedNodes = state.graph.nodes.filter((n) => state.selectedNodeIds.has(n.id));
   if (selectedNodes.length === 0) {
     if (state.selectedEdgeId) {
       inspectorEl.innerHTML = `
-        <p class="muted">Connection selected. Drag either tip handle to rewire, or delete below.</p>
+        <p class="muted">Connection selected. Drag either ● tip handle to rewire, or remove below.</p>
         <button id="btn-del-edge" class="btn btn-danger btn-sm">Delete Connection</button>
       `;
       document.getElementById("btn-del-edge")?.addEventListener("click", () => {
@@ -1191,38 +1200,27 @@ function renderInspector() {
     return;
   }
 
-  // Multi-node batch inspector
   if (selectedNodes.length > 1) {
     const neuralSel = selectedNodes.filter((n) => isNeuralType(n.type));
-    let html = `<p class="muted"><strong>${selectedNodes.length} blocks</strong> selected via lasso/multi-select.</p>`;
+    let html = `<p class="muted"><strong>${selectedNodes.length} blocks</strong> selected.</p>`;
     if (neuralSel.length > 0) {
       const sample = neuralSel[0];
-      const curRule = getNodeRule(sample);
       const curUnits = getNodeUnits(sample);
       const curAct = sample.params?.activation || "tanh";
       html += `
         <div class="field-row">
           <div class="field">
-            <label>Batch Neurons</label>
+            <label>Neurons (N)</label>
             <input type="number" id="batch-units" min="1" max="256" value="${curUnits}" />
           </div>
           <div class="field">
-            <label>Batch Dynamics</label>
-            <select id="batch-rule">
-              <option value="perceptron" ${curRule === "perceptron" ? "selected" : ""}>MLP (Perceptron)</option>
-              <option value="input" ${curRule === "input" ? "selected" : ""}>Input</option>
-              <option value="competitive" ${curRule === "competitive" ? "selected" : ""}>Kohonen (SOM)</option>
-              <option value="hopfield" ${curRule === "hopfield" ? "selected" : ""}>Hopfield (Recurrent)</option>
+            <label>Activation</label>
+            <select id="batch-act">
+              ${["linear", "tanh", "sigmoid", "relu", "sign"]
+                .map((a) => `<option value="${a}" ${curAct === a ? "selected" : ""}>${a}</option>`)
+                .join("")}
             </select>
           </div>
-        </div>
-        <div class="field">
-          <label>Batch Activation</label>
-          <select id="batch-act">
-            ${["tanh", "sigmoid", "relu", "linear", "sign", "distance"]
-              .map((a) => `<option value="${a}" ${curAct === a ? "selected" : ""}>${a}</option>`)
-              .join("")}
-          </select>
         </div>
       `;
     }
@@ -1234,15 +1232,6 @@ function renderInspector() {
       neuralSel.forEach((n) => {
         n.type = "neuron";
         n.params.units = u;
-      });
-      renderGraph();
-      markGraphChanged();
-    });
-    document.getElementById("batch-rule")?.addEventListener("change", (ev) => {
-      const r = ev.target.value;
-      neuralSel.forEach((n) => {
-        n.type = "neuron";
-        n.params.rule = r;
       });
       renderGraph();
       markGraphChanged();
@@ -1261,70 +1250,75 @@ function renderInspector() {
     return;
   }
 
-  // Single-node inspector
   const node = selectedNodes[0];
   const p = node.params;
   let fieldsHtml = `
     <div class="field">
-      <label>Block Label</label>
+      <label>Label</label>
       <input type="text" id="inp-label" value="${escapeHtml(node.label || "")}" />
     </div>
   `;
 
-  if (node.type === "dataset") {
+  if (node.type === "dataset" || node.type === "pattern_bank") {
+    const curDs = node.type === "pattern_bank" ? "hopfield_patterns" : p.dataset || "xor";
     const opts = [
-      ["xor_table", "MLP: XOR Truth Table (4×3)"],
-      ["xor", "MLP: XOR Clusters (2D)"],
-      ["circles", "MLP: Concentric Circles (2D)"],
-      ["moons", "MLP: Two Moons (2D)"],
-      ["linear", "MLP: Linear Blobs (2D)"],
-      ["spiral", "MLP: Two-Arm Spiral (2D)"],
-      ["rgb_colors", "Kohonen: RGB Colors (3D)"],
-      ["blobs_2d", "Kohonen: 4 Clusters (2D)"],
-      ["ring_2d", "Kohonen: Ring (2D)"],
-      ["square_2d", "Kohonen: Uniform Square (2D)"],
+      ["xor_table", "XOR Truth Table (4×3)"],
+      ["xor", "XOR Clusters (2D + y)"],
+      ["circles", "Concentric Circles (2D + y)"],
+      ["moons", "Two Moons (2D + y)"],
+      ["linear", "Linear Blobs (2D + y)"],
+      ["spiral", "Two-Arm Spiral (2D + y)"],
+      ["rgb_colors", "RGB Color Vectors (3D)"],
+      ["blobs_2d", "2D Clusters (Unsupervised)"],
+      ["ring_2d", "2D Ring (Unsupervised)"],
+      ["square_2d", "2D Square (Unsupervised)"],
+      ["hopfield_patterns", "5×5 Bipolar Patterns (25D)"],
     ];
     fieldsHtml += `
       <div class="field">
-        <label>Generator Preset</label>
+        <label>Dataset Preset</label>
         <select id="inp-dataset">
-          ${opts.map(([v, t]) => `<option value="${v}" ${p.dataset === v ? "selected" : ""}>${t}</option>`).join("")}
+          ${opts.map(([v, t]) => `<option value="${v}" ${curDs === v ? "selected" : ""}>${t}</option>`).join("")}
         </select>
       </div>
-      <div class="field-row">
-        <div class="field">
-          <label>Samples</label>
-          <input type="number" id="inp-samples" min="2" max="500" value="${p.n_samples ?? 120}" />
-        </div>
-        <div class="field">
-          <label>Noise</label>
-          <input type="number" id="inp-noise" min="0" max="0.5" step="0.02" value="${p.noise ?? 0.08}" />
-        </div>
-      </div>
     `;
-  } else if (node.type === "pattern_bank") {
-    const catalog = ["T", "X", "O", "H", "+", "L"];
-    const selected = new Set(p.patterns || ["T", "X", "O"]);
-    fieldsHtml += `
-      <div class="field">
-        <label>Stored 5×5 Patterns</label>
-        <div class="checkbox-grid">
-          ${catalog
-            .map(
-              (ch) => `
-            <label class="checkbox-chip">
-              <input type="checkbox" class="pat-chk" value="${ch}" ${selected.has(ch) ? "checked" : ""} />
-              <span>${ch}</span>
-            </label>`
-            )
-            .join("")}
+    if (curDs === "hopfield_patterns") {
+      const catalog = ["T", "X", "O", "H", "+", "L"];
+      const selected = new Set(p.patterns || ["T", "X", "O"]);
+      fieldsHtml += `
+        <div class="field">
+          <label>Stored Patterns</label>
+          <div class="checkbox-grid">
+            ${catalog
+              .map(
+                (ch) => `
+              <label class="checkbox-chip">
+                <input type="checkbox" class="pat-chk" value="${ch}" ${selected.has(ch) ? "checked" : ""} />
+                <span>${ch}</span>
+              </label>`
+              )
+              .join("")}
+          </div>
         </div>
-      </div>
-    `;
+      `;
+    } else if (curDs !== "xor_table") {
+      fieldsHtml += `
+        <div class="field-row">
+          <div class="field">
+            <label>Rows (Samples)</label>
+            <input type="number" id="inp-samples" min="2" max="500" value="${p.n_samples ?? 120}" />
+          </div>
+          <div class="field">
+            <label>Noise</label>
+            <input type="number" id="inp-noise" min="0" max="0.5" step="0.02" value="${p.noise ?? 0.08}" />
+          </div>
+        </div>
+      `;
+    }
   } else if (isNeuralType(node.type)) {
+    // Ordinary Neuron / Bag — completely uniform across all neural networks!
     const units = getNodeUnits(node);
-    const rule = getNodeRule(node);
-    const act = p.activation || (rule === "hopfield" ? "sign" : rule === "competitive" ? "distance" : "tanh");
+    const act = p.activation || "tanh";
     fieldsHtml += `
       <div class="field-row">
         <div class="field">
@@ -1332,72 +1326,111 @@ function renderInspector() {
           <input type="number" id="inp-units" min="1" max="256" value="${units}" />
         </div>
         <div class="field">
-          <label>Dynamics / Rule</label>
-          <select id="inp-rule">
-            <option value="perceptron" ${rule === "perceptron" ? "selected" : ""}>MLP (Perceptron)</option>
-            <option value="input" ${rule === "input" ? "selected" : ""}>Input Pass-Through</option>
-            <option value="competitive" ${rule === "competitive" ? "selected" : ""}>Kohonen (SOM)</option>
-            <option value="hopfield" ${rule === "hopfield" ? "selected" : ""}>Hopfield (Recurrent)</option>
-          </select>
-        </div>
-      </div>
-    `;
-
-    if (rule === "perceptron" || rule === "input") {
-      fieldsHtml += `
-        <div class="field">
           <label>Activation</label>
           <select id="inp-act">
-            ${["tanh", "sigmoid", "relu", "linear"]
+            ${["linear", "tanh", "sigmoid", "relu", "sign"]
               .map((a) => `<option value="${a}" ${act === a ? "selected" : ""}>${a}</option>`)
               .join("")}
           </select>
         </div>
-        <div class="field-row">
-          <div class="field">
-            <label>Learning Rate</label>
-            <input type="number" id="inp-lr" min="0.005" max="2" step="0.05" value="${p.learning_rate ?? 0.4}" />
-          </div>
-          <div class="field">
-            <label>Momentum</label>
-            <input type="number" id="inp-mom" min="0" max="0.95" step="0.05" value="${p.momentum ?? 0.5}" />
-          </div>
-        </div>
-      `;
-    } else if (rule === "competitive") {
+      </div>
+    `;
+    if (units > 1) {
+      const r = p.rows || "";
+      const c = p.cols || "";
       fieldsHtml += `
         <div class="field-row">
           <div class="field">
-            <label>Lattice Rows</label>
-            <input type="number" id="inp-rows" min="1" max="24" value="${p.rows ?? Math.round(Math.sqrt(units))}" />
+            <label>2D Rows (opt)</label>
+            <input type="number" id="inp-rows" min="1" max="32" placeholder="auto" value="${r}" />
           </div>
           <div class="field">
-            <label>Lattice Cols</label>
-            <input type="number" id="inp-cols" min="1" max="24" value="${p.cols ?? Math.round(units / Math.max(1, Math.round(Math.sqrt(units))))}" />
+            <label>2D Cols (opt)</label>
+            <input type="number" id="inp-cols" min="1" max="32" placeholder="auto" value="${c}" />
           </div>
-        </div>
-        <div class="field-row">
-          <div class="field">
-            <label>Learning Rate</label>
-            <input type="number" id="inp-lr" min="0.05" max="1.0" step="0.05" value="${p.learning_rate ?? 0.5}" />
-          </div>
-          <div class="field">
-            <label>Neighborhood</label>
-            <select id="inp-neigh">
-              <option value="gaussian" ${p.neighborhood !== "bubble" ? "selected" : ""}>gaussian</option>
-              <option value="bubble" ${p.neighborhood === "bubble" ? "selected" : ""}>bubble</option>
-            </select>
-          </div>
-        </div>
-      `;
-    } else if (rule === "hopfield") {
-      fieldsHtml += `
-        <div class="field">
-          <label>Initial Corruption Noise (0–0.6)</label>
-          <input type="number" id="inp-noise" min="0" max="0.6" step="0.04" value="${p.initial_noise ?? 0.24}" />
         </div>
       `;
     }
+    const hasLoop = state.graph.edges.some((e) => e.source === node.id && e.target === node.id);
+    fieldsHtml += `
+      <button id="btn-toggle-loop" class="btn btn-ghost btn-sm">
+        ${hasLoop ? "Remove Recurrent Feedback Loop" : "Add Recurrent Feedback Loop (↻)"}
+      </button>
+    `;
+  } else if (node.type === "pattern_matcher") {
+    fieldsHtml += `
+      <div class="field-row">
+        <div class="field">
+          <label>Similarity Metric</label>
+          <select id="inp-metric">
+            ${["euclidean", "dot", "cosine"]
+              .map((m) => `<option value="${m}" ${(p.metric || "euclidean") === m ? "selected" : ""}>${m}</option>`)
+              .join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label>Selection</label>
+          <select id="inp-comp">
+            <option value="wta" ${p.competition !== "soft" ? "selected" : ""}>WTA (Best Match)</option>
+            <option value="soft" ${p.competition === "soft" ? "selected" : ""}>Soft Response</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>Adaptation Rate</label>
+        <input type="number" id="inp-lr" min="0.01" max="1.0" step="0.05" value="${p.learning_rate ?? 0.5}" />
+      </div>
+    `;
+  } else if (node.type === "neighborhood") {
+    fieldsHtml += `
+      <div class="field-row">
+        <div class="field">
+          <label>Lateral Kernel</label>
+          <select id="inp-neigh">
+            <option value="gaussian" ${p.neighborhood !== "bubble" ? "selected" : ""}>gaussian</option>
+            <option value="bubble" ${p.neighborhood === "bubble" ? "selected" : ""}>bubble</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Learning Rate</label>
+          <input type="number" id="inp-lr" min="0.01" max="1.0" step="0.05" value="${p.learning_rate ?? 0.5}" />
+        </div>
+      </div>
+    `;
+  } else if (node.type === "hebbian_rule") {
+    fieldsHtml += `
+      <div class="field">
+        <label>Plasticity Rule</label>
+        <select id="inp-hebb-kind">
+          <option value="outer_product" ${p.rule !== "oja" ? "selected" : ""}>Outer-Product (ΔW ∝ x·yᵀ)</option>
+          <option value="oja" ${p.rule === "oja" ? "selected" : ""}>Normalized Oja</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Initial Probe Noise (0–0.6)</label>
+        <input type="number" id="inp-noise" min="0" max="0.6" step="0.04" value="${p.initial_noise ?? 0.24}" />
+      </div>
+    `;
+  } else if (node.type === "backprop_rule") {
+    fieldsHtml += `
+      <div class="field">
+        <label>Objective Loss</label>
+        <select id="inp-loss">
+          <option value="mse" ${p.loss !== "bce" ? "selected" : ""}>MSE (Mean Squared Error)</option>
+          <option value="bce" ${p.loss === "bce" ? "selected" : ""}>Cross-Entropy</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>Learning Rate</label>
+          <input type="number" id="inp-lr" min="0.005" max="2" step="0.05" value="${p.learning_rate ?? 0.45}" />
+        </div>
+        <div class="field">
+          <label>Momentum</label>
+          <input type="number" id="inp-mom" min="0" max="0.95" step="0.05" value="${p.momentum ?? 0.5}" />
+        </div>
+      </div>
+    `;
   }
 
   inspectorEl.innerHTML = fieldsHtml;
@@ -1415,8 +1448,10 @@ function renderInspector() {
 
   bind("inp-label", "input", (v) => (node.label = v));
   bind("inp-dataset", "change", (v) => {
+    node.type = "dataset";
     p.dataset = v;
     if (v === "xor_table") p.n_samples = 4;
+    if (v === "hopfield_patterns" && !p.patterns) p.patterns = ["T", "X", "O"];
     delete p.custom_table;
     renderInspector();
     refreshDatasetPreview();
@@ -1427,7 +1462,7 @@ function renderInspector() {
     refreshDatasetPreview();
   });
   bind("inp-noise", "change", (v) => {
-    if (getNodeRule(node) === "hopfield") {
+    if (node.type === "hebbian_rule") {
       p.initial_noise = Number(v);
     } else {
       p.noise = Number(v);
@@ -1444,28 +1479,14 @@ function renderInspector() {
       delete p.cols;
     }
   });
-  bind("inp-rule", "change", (v) => {
-    node.type = "neuron";
-    p.rule = v;
-    if (v === "hopfield") {
-      p.activation = "sign";
-      if (!state.graph.edges.some((e) => e.source === node.id && e.target === node.id)) {
-        state.graph.edges.push({ id: `e_rec_${node.id}`, source: node.id, target: node.id });
-      }
-    } else if (v === "competitive") {
-      p.activation = "distance";
-    } else if (v === "input") {
-      p.activation = "linear";
-    } else if (p.activation === "sign" || p.activation === "distance") {
-      p.activation = "tanh";
-    }
-    renderInspector();
-  });
   bind("inp-act", "change", (v) => (p.activation = v));
-  bind("inp-lr", "input", (v) => (p.learning_rate = Number(v) || 0.1));
-  bind("inp-mom", "input", (v) => (p.momentum = Number(v) || 0));
   bind("inp-rows", "change", (v) => {
-    const r = Math.max(1, Number(v) || 1);
+    const r = Number(v);
+    if (!r) {
+      delete p.rows;
+      delete p.cols;
+      return;
+    }
     const c = Math.max(1, Number(p.cols) || Math.round(getNodeUnits(node) / r) || 1);
     p.rows = r;
     p.cols = c;
@@ -1473,14 +1494,37 @@ function renderInspector() {
     renderInspector();
   });
   bind("inp-cols", "change", (v) => {
-    const c = Math.max(1, Number(v) || 1);
+    const c = Number(v);
+    if (!c) {
+      delete p.rows;
+      delete p.cols;
+      return;
+    }
     const r = Math.max(1, Number(p.rows) || Math.round(getNodeUnits(node) / c) || 1);
     p.rows = r;
     p.cols = c;
     p.units = r * c;
     renderInspector();
   });
+  bind("inp-metric", "change", (v) => (p.metric = v));
+  bind("inp-comp", "change", (v) => (p.competition = v));
   bind("inp-neigh", "change", (v) => (p.neighborhood = v));
+  bind("inp-hebb-kind", "change", (v) => (p.rule = v));
+  bind("inp-loss", "change", (v) => (p.loss = v));
+  bind("inp-lr", "input", (v) => (p.learning_rate = Number(v) || 0.1));
+  bind("inp-mom", "input", (v) => (p.momentum = Number(v) || 0));
+
+  document.getElementById("btn-toggle-loop")?.addEventListener("click", () => {
+    const existing = state.graph.edges.find((e) => e.source === node.id && e.target === node.id);
+    if (existing) {
+      state.graph.edges = state.graph.edges.filter((e) => e.id !== existing.id);
+    } else {
+      state.graph.edges.push({ id: `e_rec_${node.id}`, source: node.id, target: node.id });
+    }
+    renderGraph();
+    renderInspector();
+    markGraphChanged();
+  });
 
   inspectorEl.querySelectorAll(".pat-chk").forEach((chk) => {
     chk.addEventListener("change", () => {
@@ -1514,14 +1558,22 @@ async function refreshDatasetPreview() {
   }
   try {
     const res = await api("/api/dataset/preview", "POST", {
-      node_type: dataNode.type,
+      node_type: dataNode.type === "pattern_bank" ? "pattern_bank" : "dataset",
       params: dataNode.params || {},
     });
     state.datasetTable = res.dataset_table;
     renderDatasetTable();
     renderGraph();
-  } catch (err) {
-    showError(err.message);
+  } catch (_err) {
+    // If server wasn't restarted yet, populate from compiled sessionData if available
+    if (state.sessionData?.dataset) {
+      const ds = state.sessionData.dataset;
+      const cols = ds.X[0]?.map((_, i) => `x${i + 1}`) || [];
+      if (ds.y) cols.push("y");
+      const rows = ds.X.map((r, idx) => (ds.y ? [...r, ds.y[idx]] : [...r]));
+      state.datasetTable = { columns: cols, rows, has_target: Boolean(ds.y) };
+      renderDatasetTable();
+    }
   }
 }
 
@@ -1537,7 +1589,6 @@ function renderDatasetTable() {
   const nCols = tbl.columns.length;
   datasetDimTag.textContent = `${nRows}×${nCols}`;
 
-  // <= 4 rows shown entirely; > 4 rows capped with vertical scrollbar
   datasetTableWrap.classList.toggle("fit-all-rows", nRows <= 4);
   const manyCols = nCols > 4;
 
@@ -1621,9 +1672,7 @@ btnDsReset.addEventListener("click", async () => {
   if (!dataNode) return;
   delete dataNode.params.custom_table;
   await refreshDatasetPreview();
-  if (state.sessionId) {
-    await buildGraph();
-  }
+  if (state.sessionId) await buildGraph();
   markGraphChanged();
 });
 
@@ -1771,7 +1820,6 @@ function attachChartZoomHandlers(canvas, redrawFn) {
       const factor = ev.deltaY < 0 ? 1.25 : 0.8;
       const nextZoom = Math.max(1.0, Math.min(25.0, view.zoom * factor));
 
-      // Keep hovered fraction anchored while zooming
       const curSpan = 1 / view.zoom;
       const nextSpan = 1 / nextZoom;
       const start = Math.max(0, Math.min(1 - curSpan, view.centerFrac - curSpan / 2));
@@ -1848,7 +1896,6 @@ function drawLineChart(canvas, values, color = "#38bdf8", scientific = false) {
     ctx.fillText(formatAxisVal(tickVal, scientific), leftPad - 6, y);
   }
 
-  // X range & zoom indicator
   ctx.fillStyle = tc.axisText;
   ctx.font = "700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
   ctx.textAlign = "left";
@@ -1871,8 +1918,6 @@ function drawLineChart(canvas, values, color = "#38bdf8", scientific = false) {
   });
   ctx.stroke();
 }
-
-// ---------- MLP, Kohonen & Hopfield Visualizations ----------
 
 function renderMlpViz(data) {
   const m = data.model;
@@ -1962,10 +2007,6 @@ function renderMlpViz(data) {
         ctx.stroke();
       }
     }
-  } else {
-    ctx.fillStyle = tc.axisText;
-    ctx.font = "600 12px Inter, sans-serif";
-    ctx.fillText("2D boundary shown when input has 2 features.", 16, H / 2);
   }
 
   const nCanvas = document.getElementById("mlp-net");
@@ -2287,260 +2328,184 @@ function renderHopfieldViz(data) {
   );
 }
 
-// ---------- Google Drive Optional Login, Auto-Save & Full Weights Save ----------
+// ---------- Automatic Graph/Config Save, Net Execution State Save & 1-Click OAuth ----------
 
-function sanitizeProjectFileName(rawName, includeWeightsTag = false) {
-  const clean = (rawName || "Untitled Network").trim().replace(/[\\/:*?"<>|]+/g, "_") || "Untitled Network";
-  return includeWeightsTag ? `${clean} [Full State].neuraula.json` : `${clean}.neuraula.json`;
+function currentUiConfig() {
+  return {
+    theme: state.theme,
+    zoom: state.zoom,
+    scroll_zoom: state.scrollZoomEnabled,
+  };
 }
 
 function buildConfigPayload() {
   const name = projectNameInput.value.trim() || state.graph.name || "Untitled Network";
   state.graph.name = name;
   return {
-    schema_version: "1.0",
+    schema_version: SCHEMA_VERSION,
     saved_at: new Date().toISOString(),
     includes_weights: false,
     name,
-    ui_config: {
-      theme: state.theme,
-      zoom: state.zoom,
-      scroll_zoom: state.scrollZoomEnabled,
-    },
+    ui_config: currentUiConfig(),
     graph: JSON.parse(JSON.stringify(state.graph)),
     dataset_table: state.datasetTable ? JSON.parse(JSON.stringify(state.datasetTable)) : null,
   };
 }
 
-async function buildFullStateWithWeightsPayload() {
-  if (!state.sessionId) {
-    await buildGraph();
-  }
-  if (!state.sessionId) {
-    throw new Error("Build a valid graph first before exporting trained network weights.");
-  }
-  const exported = await api(`/api/session/${state.sessionId}/export`);
-  const base = buildConfigPayload();
-  return {
-    ...base,
-    includes_weights: true,
-    kind: exported.kind,
-    model_weights: exported.model_weights,
-    dataset_table: exported.dataset_table || base.dataset_table,
-  };
-}
-
-function saveLocalDraft(payload) {
+function cacheInLocalStorage(payload, isExecution = false) {
   try {
-    localStorage.setItem("neuraula_last_draft", JSON.stringify(payload));
+    if (!isExecution) {
+      localStorage.setItem("neuraula_last_draft", JSON.stringify(payload));
+    }
     const listRaw = localStorage.getItem("neuraula_local_saves");
     const saves = listRaw ? JSON.parse(listRaw) : {};
-    const key = payload.includes_weights ? `${payload.name} [Full State]` : payload.name;
+    const key = isExecution ? `${payload.name} [Execution State]` : payload.name;
     saves[key] = payload;
     localStorage.setItem("neuraula_local_saves", JSON.stringify(saves));
   } catch (_e) {
-    // Ignore localStorage quota limits
+    // Ignore browser storage quota limits
   }
 }
 
 function markGraphChanged() {
   const payload = buildConfigPayload();
-  saveLocalDraft(payload);
+  cacheInLocalStorage(payload, false);
 
-  if (!state.drive.accessToken) return;
-
-  setDriveStatus("Drive: Pending...", "running");
-  if (state.drive.autoSaveTimer) clearTimeout(state.drive.autoSaveTimer);
-  state.drive.autoSaveTimer = setTimeout(() => {
-    savePayloadToGoogleDrive(buildConfigPayload(), false).catch((err) => {
-      setDriveStatus("Drive Sync Error", "warn");
-      showError(`Google Drive auto-save failed: ${err.message}`);
-    });
-  }, 600);
-}
-
-async function driveFetch(url, options = {}) {
-  if (!state.drive.accessToken) throw new Error("Not signed in to Google Drive.");
-  const headers = {
-    Authorization: `Bearer ${state.drive.accessToken}`,
-    ...(options.headers || {}),
-  };
-  const res = await fetch(url, { ...options, headers });
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`Drive API (${res.status}): ${txt.slice(0, 140)}`);
-  }
-  return res.json();
-}
-
-async function ensureDriveFolder() {
-  if (state.drive.folderId) return state.drive.folderId;
-  const q = encodeURIComponent(
-    `name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
-  );
-  const list = await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
-  if (list.files && list.files.length > 0) {
-    state.drive.folderId = list.files[0].id;
-    return state.drive.folderId;
-  }
-  const created = await driveFetch("https://www.googleapis.com/drive/v3/files", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: DRIVE_FOLDER_NAME,
-      mimeType: "application/vnd.google-apps.folder",
-    }),
-  });
-  state.drive.folderId = created.id;
-  return created.id;
-}
-
-async function findDriveFileByName(fileName, folderId) {
-  if (state.drive.fileIdByName[fileName]) return state.drive.fileIdByName[fileName];
-  const escaped = fileName.replace(/'/g, "\\'");
-  const q = encodeURIComponent(`name='${escaped}' and '${folderId}' in parents and trashed=false`);
-  const res = await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
-  if (res.files && res.files.length > 0) {
-    state.drive.fileIdByName[fileName] = res.files[0].id;
-    return res.files[0].id;
-  }
-  return null;
-}
-
-async function savePayloadToGoogleDrive(payload, includeWeightsTag = false) {
-  if (!state.drive.accessToken) return;
-  setDriveStatus("Syncing to Drive...", "running");
-  const folderId = await ensureDriveFolder();
-  const fileName = sanitizeProjectFileName(payload.name, includeWeightsTag);
-  const existingId = await findDriveFileByName(fileName, folderId);
-
-  const metadata = existingId
-    ? { name: fileName, mimeType: "application/json" }
-    : { name: fileName, mimeType: "application/json", parents: [folderId] };
-
-  const boundary = "neuraula_drive_boundary_" + Date.now().toString(36);
-  const multipartBody =
-    `--${boundary}\r\n` +
-    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-    `${JSON.stringify(metadata)}\r\n` +
-    `--${boundary}\r\n` +
-    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-    `${JSON.stringify(payload, null, 2)}\r\n` +
-    `--${boundary}--`;
-
-  const uploadUrl = existingId
-    ? `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=multipart&fields=id,name,modifiedTime`
-    : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime`;
-
-  const saved = await driveFetch(uploadUrl, {
-    method: existingId ? "PATCH" : "POST",
-    headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-    body: multipartBody,
-  });
-
-  state.drive.fileIdByName[fileName] = saved.id;
-  const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  setDriveStatus(
-    includeWeightsTag ? `Drive Saved + Weights · ${stamp}` : `Drive Saved · ${stamp}`,
-    "ok"
-  );
-}
-
-function startGoogleLoginFlow() {
-  if (state.drive.accessToken) {
-    // Sign out
-    if (window.google?.accounts?.oauth2) {
-      window.google.accounts.oauth2.revoke(state.drive.accessToken, () => {});
+  setDriveStatus("Auto-saving...", "running");
+  if (state.autoSaveTimer) clearTimeout(state.autoSaveTimer);
+  state.autoSaveTimer = setTimeout(async () => {
+    const latest = buildConfigPayload();
+    try {
+      const res = await api("/api/projects/autosave", "POST", {
+        name: latest.name,
+        graph: latest.graph,
+        dataset_table: latest.dataset_table,
+        ui_config: latest.ui_config,
+      });
+      const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      setDriveStatus(
+        res.saved_to_drive ? `Drive Auto-Saved · ${stamp}` : `Auto-Saved · ${stamp}`,
+        "ok"
+      );
+    } catch (_err) {
+      setDriveStatus("Auto-Saved (Browser)", "ok");
     }
-    state.drive.accessToken = null;
-    state.drive.userEmail = null;
-    state.drive.folderId = null;
-    state.drive.fileIdByName = {};
-    btnGoogleAuth.textContent = "Google Login";
-    setDriveStatus("Local Mode");
-    return;
-  }
-
-  if (!state.drive.clientId) {
-    openGoogleSetupModal();
-    return;
-  }
-
-  if (!window.google?.accounts?.oauth2) {
-    showError("Google Identity Services script could not be loaded (check internet access).");
-    return;
-  }
-
-  const tokenClient = window.google.accounts.oauth2.initTokenClient({
-    client_id: state.drive.clientId,
-    scope: "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email",
-    callback: async (resp) => {
-      if (resp.error) {
-        showError(`Google Sign-In error: ${resp.error}`);
-        return;
-      }
-      state.drive.accessToken = resp.access_token;
-      btnGoogleAuth.textContent = "Sign Out";
-      try {
-        const infoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-          headers: { Authorization: `Bearer ${resp.access_token}` },
-        });
-        if (infoRes.ok) {
-          const profile = await infoRes.json();
-          state.drive.userEmail = profile.email || "Google Account";
-        }
-      } catch (_e) {
-        state.drive.userEmail = "Google Drive";
-      }
-
-      // Immediately save current state upon login (including weights if a session is active!)
-      try {
-        if (state.sessionId) {
-          const fullPayload = await buildFullStateWithWeightsPayload();
-          saveLocalDraft(fullPayload);
-          await savePayloadToGoogleDrive(fullPayload, false);
-        } else {
-          const cfgPayload = buildConfigPayload();
-          saveLocalDraft(cfgPayload);
-          await savePayloadToGoogleDrive(cfgPayload, false);
-        }
-      } catch (err) {
-        setDriveStatus("Drive Sync Error", "warn");
-        showError(`Initial Google Drive save failed: ${err.message}`);
-      }
-    },
-  });
-
-  tokenClient.requestAccessToken({ prompt: "consent" });
+  }, 320);
 }
 
-async function handleSaveFullStateWithWeights() {
+async function handleSaveNetExecutionState() {
   showError(null);
+  const name = projectNameInput.value.trim() || state.graph.name || "Untitled Network";
+  state.graph.name = name;
+
   try {
     btnSaveWeights.disabled = true;
-    const payload = await buildFullStateWithWeightsPayload();
-    saveLocalDraft(payload);
-
-    if (state.drive.accessToken) {
-      await savePayloadToGoogleDrive(payload, true);
-    } else {
-      // Optional login fallback: save locally AND download the full state JSON file
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = sanitizeProjectFileName(payload.name, true);
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(a.href);
-      setDriveStatus("Saved Full State Locally", "ok");
+    setDriveStatus("Saving Net State...", "running");
+    const res = await api("/api/projects/save-execution", "POST", {
+      name,
+      session_id: state.sessionId,
+      graph: state.graph,
+      dataset_table: state.datasetTable,
+      ui_config: currentUiConfig(),
+    });
+    state.sessionId = res.session_id;
+    if (res.state) {
+      state.sessionData = res.state;
+      btnStep.disabled = false;
+      btnPlay.disabled = false;
+      btnReset.disabled = false;
+      renderGraph();
+      renderVisualization(res.state);
     }
+    const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    setDriveStatus(
+      res.saved_to_drive ? `Drive Net State Saved · ${stamp}` : `Net State Saved · ${stamp}`,
+      "ok"
+    );
   } catch (err) {
-    showError(err.message);
+    if (err.status === 404) {
+      // Graceful fallback if an older un-restarted server PID is still running
+      const fallback = {
+        ...buildConfigPayload(),
+        includes_weights: Boolean(state.sessionData?.model),
+        model_weights: state.sessionData?.model || null,
+      };
+      cacheInLocalStorage(fallback, true);
+      setDriveStatus("Net State Saved (Browser)", "ok");
+      showError(
+        "Saved net state in browser. Restart 'poetry run neuraula serve' once to load the new server & Drive endpoints."
+      );
+    } else {
+      setDriveStatus("Save Failed", "warn");
+      showError(err.message);
+    }
   } finally {
     btnSaveWeights.disabled = false;
   }
 }
+
+function updateAuthButtonUI(authInfo) {
+  state.auth.signedIn = Boolean(authInfo?.signed_in);
+  state.auth.email = authInfo?.email || null;
+  if (state.auth.signedIn) {
+    btnGoogleAuth.textContent = `Sign Out (${state.auth.email || "Google"})`;
+  } else {
+    btnGoogleAuth.textContent = "Sign in with Google";
+  }
+}
+
+async function handleGoogleAuthClick() {
+  if (state.auth.signedIn) {
+    try {
+      const status = await api("/api/auth/google/logout", "POST");
+      updateAuthButtonUI(status);
+      setDriveStatus("Auto-Saved (Local)", "ok");
+    } catch (err) {
+      showError(err.message);
+    }
+    return;
+  }
+
+  // Ensure latest graph/config is flushed before OAuth popup syncs on login
+  try {
+    const latest = buildConfigPayload();
+    await api("/api/projects/autosave", "POST", {
+      name: latest.name,
+      graph: latest.graph,
+      dataset_table: latest.dataset_table,
+      ui_config: latest.ui_config,
+    });
+  } catch (_e) {
+    // Non-fatal
+  }
+
+  const w = 520;
+  const h = 640;
+  const left = Math.round(window.screenX + (window.outerWidth - w) / 2);
+  const top = Math.round(window.screenY + (window.outerHeight - h) / 2);
+  window.open(
+    "/api/auth/google/login",
+    "neuraula_google_oauth",
+    `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`
+  );
+}
+
+window.addEventListener("message", async (ev) => {
+  if (ev.data && ev.data.type === "neuraula-google-auth-ok") {
+    try {
+      const status = await api("/api/auth/google/status");
+      updateAuthButtonUI(status);
+      // Immediately push current state (or full net state if running/run) upon login
+      if (state.sessionId) {
+        await handleSaveNetExecutionState();
+      } else {
+        markGraphChanged();
+      }
+    } catch (_e) {
+      // Ignore
+    }
+  }
+});
 
 async function restoreProjectPayload(payload) {
   stopPlayback();
@@ -2576,7 +2541,7 @@ async function restoreProjectPayload(payload) {
   renderInspector();
 
   if (payload.includes_weights && payload.model_weights) {
-    setStatus("Restoring weights...");
+    setStatus("Restoring net state...");
     const restored = await api("/api/session/restore", "POST", {
       graph: state.graph,
       dataset_table: state.datasetTable,
@@ -2591,7 +2556,7 @@ async function restoreProjectPayload(payload) {
     btnStep.disabled = false;
     btnPlay.disabled = false;
     btnReset.disabled = false;
-    setStatus(`Restored + Weights · ${restored.kind.toUpperCase()}`, "ok");
+    setStatus(`Restored Net State · ${restored.kind.toUpperCase()}`, "ok");
     renderGraph();
     renderVisualization(restored);
   } else {
@@ -2599,141 +2564,93 @@ async function restoreProjectPayload(payload) {
   }
 }
 
-function openGoogleSetupModal() {
-  modalTitle.textContent = "Optional Google Drive Sign-In Setup";
-  modalBody.innerHTML = `
-    <p>Login is optional — NeurAula works offline and saves locally at any time. To sync automatically to your Google Drive, enter a Google OAuth 2.0 Web Client ID (or pass <span class="code-inline">--google-client-id</span> to <span class="code-inline">neuraula serve</span>).</p>
-    <p>In Google Cloud Console &rarr; Credentials, add <span class="code-inline">${escapeHtml(window.location.origin)}</span> under <strong>Authorized JavaScript origins</strong> and enable the <strong>Google Drive API</strong>.</p>
-    <div class="field">
-      <label>Google OAuth Web Client ID</label>
-      <input type="text" id="inp-google-cid" placeholder="1234567890-abcdef.apps.googleusercontent.com" value="${escapeHtml(state.drive.clientId)}" />
-    </div>
-    <div style="display:flex; gap:8px; justify-content:flex-end;">
-      <button id="btn-save-cid" class="btn btn-primary">Save &amp; Sign In with Google</button>
-    </div>
-  `;
-  driveModal.classList.remove("hidden");
-
-  document.getElementById("btn-save-cid")?.addEventListener("click", () => {
-    const cid = document.getElementById("inp-google-cid").value.trim();
-    if (!cid) return;
-    state.drive.clientId = cid;
-    localStorage.setItem("neuraula_google_client_id", cid);
-    driveModal.classList.add("hidden");
-    startGoogleLoginFlow();
-  });
-}
-
 async function openSavedProjectsModal() {
-  modalTitle.textContent = "Load Saved Graph / Full Network State";
+  modalTitle.textContent = "Saved Graphs & Network Execution States";
   modalBody.innerHTML = `<p>Loading saved projects...</p>`;
   driveModal.classList.remove("hidden");
 
-  let html = `
-    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-      <span>Import a <span class="code-inline">.neuraula.json</span> file from disk:</span>
-      <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
-        Import File
-        <input type="file" id="inp-import-json" accept=".json,application/json" class="hidden" />
-      </label>
-    </div>
-  `;
-
-  if (state.drive.accessToken) {
-    try {
-      const folderId = await ensureDriveFolder();
-      const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
-      const res = await driveFetch(
-        `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&pageSize=20&fields=files(id,name,modifiedTime)`
-      );
-      html += `<div class="section-label" style="margin-top:6px;">Google Drive (${escapeHtml(state.drive.userEmail || "Connected")})</div>`;
-      if (!res.files || res.files.length === 0) {
-        html += `<p class="muted">No files in Google Drive /${DRIVE_FOLDER_NAME} yet.</p>`;
-      } else {
-        html += `<div class="drive-file-list">`;
-        for (const f of res.files) {
-          html += `
-            <div class="drive-file-row">
-              <div class="drive-file-meta">
-                <div class="drive-file-name">${escapeHtml(f.name)}</div>
-                <div class="drive-file-time">${new Date(f.modifiedTime).toLocaleString()}</div>
-              </div>
-              <button class="btn btn-primary btn-sm" data-drive-load="${escapeHtml(f.id)}">Load</button>
+  let html = "";
+  try {
+    const listing = await api("/api/projects");
+    if (listing.drive && listing.drive.length > 0) {
+      html += `<div class="section-label">Google Drive (${escapeHtml(state.auth.email || "Synced")})</div><div class="drive-file-list">`;
+      for (const item of listing.drive) {
+        const badge = item.includes_weights ? "Net Execution State (Weights)" : "Auto-Saved Graph & Config";
+        html += `
+          <div class="drive-file-row">
+            <div class="drive-file-meta">
+              <div class="drive-file-name">${escapeHtml(item.name)}</div>
+              <div class="drive-file-time">${badge} · ${item.saved_at ? new Date(item.saved_at).toLocaleString() : ""}</div>
             </div>
-          `;
-        }
-        html += `</div>`;
+            <button class="btn btn-primary btn-sm" data-proj-load="drive:${escapeHtml(item.id)}">Load</button>
+          </div>
+        `;
       }
-    } catch (err) {
-      html += `<p class="muted">Could not list Google Drive files: ${escapeHtml(err.message)}</p>`;
+      html += `</div>`;
     }
-  } else {
-    html += `
-      <div class="drive-file-row">
-        <span>Sign in to Google Drive (optional) to browse &amp; auto-sync cloud projects.</span>
-        <button id="btn-modal-login" class="btn btn-secondary btn-sm">Google Login</button>
-      </div>
-    `;
+
+    if (listing.local && listing.local.length > 0) {
+      html += `<div class="section-label" style="margin-top:6px;">Local Workspace Projects</div><div class="drive-file-list">`;
+      for (const item of listing.local) {
+        const badge = item.includes_weights ? "Net Execution State (Weights)" : "Auto-Saved Graph & Config";
+        html += `
+          <div class="drive-file-row">
+            <div class="drive-file-meta">
+              <div class="drive-file-name">${escapeHtml(item.name)}</div>
+              <div class="drive-file-time">${badge} · ${item.saved_at ? new Date(item.saved_at).toLocaleString() : ""}</div>
+            </div>
+            <button class="btn btn-secondary btn-sm" data-proj-load="local:${escapeHtml(item.id)}">Load</button>
+          </div>
+        `;
+      }
+      html += `</div>`;
+    }
+  } catch (_e) {
+    // Fallback to browser localStorage saves
+    const localRaw = localStorage.getItem("neuraula_local_saves");
+    const entries = localRaw ? Object.entries(JSON.parse(localRaw)) : [];
+    if (entries.length > 0) {
+      html += `<div class="section-label">Browser Auto-Saves</div><div class="drive-file-list">`;
+      for (const [k, item] of entries.reverse()) {
+        const badge = item.includes_weights ? "Net Execution State" : "Auto-Saved Graph & Config";
+        html += `
+          <div class="drive-file-row">
+            <div class="drive-file-meta">
+              <div class="drive-file-name">${escapeHtml(k)}</div>
+              <div class="drive-file-time">${badge}</div>
+            </div>
+            <button class="btn btn-secondary btn-sm" data-browser-load="${escapeHtml(k)}">Load</button>
+          </div>
+        `;
+      }
+      html += `</div>`;
+    }
   }
 
-  // Local browser saves
-  const localRaw = localStorage.getItem("neuraula_local_saves");
-  const localSaves = localRaw ? Object.entries(JSON.parse(localRaw)) : [];
-  if (localSaves.length > 0) {
-    html += `<div class="section-label" style="margin-top:6px;">Recent Browser Saves</div><div class="drive-file-list">`;
-    for (const [k, item] of localSaves.reverse().slice(0, 10)) {
-      const tag = item.includes_weights ? "Graph + Config + Weights" : "Graph + Config";
-      html += `
-        <div class="drive-file-row">
-          <div class="drive-file-meta">
-            <div class="drive-file-name">${escapeHtml(k)}</div>
-            <div class="drive-file-time">${tag} · ${item.saved_at ? new Date(item.saved_at).toLocaleString() : ""}</div>
-          </div>
-          <button class="btn btn-ghost btn-sm" data-local-load="${escapeHtml(k)}">Load</button>
-        </div>
-      `;
-    }
-    html += `</div>`;
+  if (!html) {
+    html = `<p class="muted">No saved projects yet. Any edit you make is auto-saved automatically.</p>`;
   }
 
   modalBody.innerHTML = html;
 
-  document.getElementById("btn-modal-login")?.addEventListener("click", () => {
-    driveModal.classList.add("hidden");
-    startGoogleLoginFlow();
-  });
-
-  document.getElementById("inp-import-json")?.addEventListener("change", async (ev) => {
-    const file = ev.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      driveModal.classList.add("hidden");
-      await restoreProjectPayload(parsed);
-    } catch (err) {
-      showError(`Failed to load file: ${err.message}`);
-    }
-  });
-
-  modalBody.querySelectorAll("[data-drive-load]").forEach((btn) => {
+  modalBody.querySelectorAll("[data-proj-load]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const fid = btn.dataset.driveLoad;
+      const [source, id] = btn.dataset.projLoad.split(":", 2);
       try {
         btn.disabled = true;
         btn.textContent = "Loading...";
-        const data = await driveFetch(`https://www.googleapis.com/drive/v3/files/${fid}?alt=media`);
+        const data = await api(`/api/projects/${source}/${encodeURIComponent(id)}`);
         driveModal.classList.add("hidden");
         await restoreProjectPayload(data);
       } catch (err) {
-        showError(`Google Drive load failed: ${err.message}`);
+        showError(err.message);
       }
     });
   });
 
-  modalBody.querySelectorAll("[data-local-load]").forEach((btn) => {
+  modalBody.querySelectorAll("[data-browser-load]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const key = btn.dataset.localLoad;
+      const key = btn.dataset.browserLoad;
       const map = JSON.parse(localStorage.getItem("neuraula_local_saves") || "{}");
       if (map[key]) {
         driveModal.classList.add("hidden");
@@ -2772,9 +2689,7 @@ async function init() {
 
   try {
     const cfg = await api("/api/config");
-    if (cfg.google_client_id && !state.drive.clientId) {
-      state.drive.clientId = cfg.google_client_id;
-    }
+    if (cfg.auth) updateAuthButtonUI(cfg.auth);
   } catch (_e) {
     // Non-fatal
   }
@@ -2814,9 +2729,9 @@ async function init() {
     markGraphChanged();
   });
 
-  btnSaveWeights.addEventListener("click", handleSaveFullStateWithWeights);
+  btnSaveWeights.addEventListener("click", handleSaveNetExecutionState);
   btnOpenFiles.addEventListener("click", openSavedProjectsModal);
-  btnGoogleAuth.addEventListener("click", startGoogleLoginFlow);
+  btnGoogleAuth.addEventListener("click", handleGoogleAuthClick);
   btnModalClose.addEventListener("click", () => driveModal.classList.add("hidden"));
   driveModal.addEventListener("click", (ev) => {
     if (ev.target === driveModal) driveModal.classList.add("hidden");
@@ -2837,7 +2752,7 @@ async function init() {
     renderInspector();
     renderDatasetTable();
     metricsBar.innerHTML = "";
-    vizContent.innerHTML = `<div class="empty-viz">Add Neurons &amp; Bags from the left palette, connect them, and click <strong>Build Graph</strong>.</div>`;
+    vizContent.innerHTML = `<div class="empty-viz">Add ordinary Neurons &amp; Bags plus Algorithmic Elements from the left palette, connect them, and click <strong>Build Graph</strong>.</div>`;
     setStatus("Cleared");
     markGraphChanged();
   });
@@ -2849,7 +2764,6 @@ async function init() {
 
   presetSelect.addEventListener("change", () => loadPreset(presetSelect.value));
 
-  // Dragging on empty canvas launches freehand arbitrary-region lasso selection
   graphCanvas.addEventListener("mousedown", (ev) => {
     if (
       ev.target === graphCanvas ||
@@ -2881,7 +2795,21 @@ async function init() {
   presetSelect.innerHTML = state.presets
     .map((p) => `<option value="${p.id}">${escapeHtml(p.title)}</option>`)
     .join("");
-  if (state.presets.length) {
+
+  // Restore last auto-saved state on reload if available (schema 1.1), otherwise load first preset
+  let restoredLatest = false;
+  try {
+    const projs = await api("/api/projects");
+    if (projs.latest_autosave && projs.latest_autosave.schema_version === SCHEMA_VERSION) {
+      await restoreProjectPayload(projs.latest_autosave);
+      setDriveStatus("Auto-Restored", "ok");
+      restoredLatest = true;
+    }
+  } catch (_e) {
+    // Fallback to default preset
+  }
+
+  if (!restoredLatest && state.presets.length) {
     await loadPreset(state.presets[0].id);
   }
 }

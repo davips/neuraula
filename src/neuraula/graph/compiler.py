@@ -1,8 +1,12 @@
 """Compile a visual node-graph into a live MLP, Kohonen SOM, or Hopfield session.
 
-All neural architectures (MLP, Kohonen SOM, Hopfield, and future models) are built from
-the same universal Neuron / Neuron Bag building block (`type="neuron"`, `units=1` for a
-single neuron circle or `units=N` for an elongated bag of N neurons, configured via `rule`).
+Every neural network uses the same ordinary `Neuron` (`units=1`) and `Neuron Bag` (`units=N`)
+structural building blocks. Algorithmic behavior arises from how those ordinary neurons/bags are
+connected to reusable algorithmic operator elements:
+  - `pattern_matcher`: Similarity/distance matching & Winner-Take-All BMU selection
+  - `neighborhood`:    Topological lateral coupling across a bag of neurons (e.g. SOM Gaussian/Bubble)
+  - `hebbian_rule`:    Correlational synaptic plasticity (e.g. Hopfield outer-product rule)
+  - `backprop_rule`:   Supervised loss & gradient backpropagation (e.g. MLP MSE/BCE)
 """
 
 from __future__ import annotations
@@ -30,26 +34,20 @@ NEURAL_NODE_TYPES = (
     "hopfield_memory",
 )
 
+OPERATOR_NODE_TYPES = (
+    "pattern_matcher",
+    "neighborhood",
+    "hebbian_rule",
+    "backprop_rule",
+)
+
 
 class GraphCompilationError(ValueError):
     """Raised when a user's visual node-graph cannot be compiled into a valid network."""
 
 
-def effective_rule(node: NodeSpec) -> str:
-    """Return the neural rule ('input', 'perceptron', 'competitive', 'hopfield') for a node."""
-    if node.type == "kohonen_grid":
-        return "competitive"
-    if node.type == "hopfield_memory":
-        return "hopfield"
-    if node.type == "input_layer":
-        return str(node.params.get("rule", "input"))
-    if node.type in ("neuron", "dense_layer", "output_layer"):
-        return str(node.params.get("rule", "perceptron"))
-    return ""
-
-
 def effective_units(node: NodeSpec) -> int:
-    """Return the neuron count represented by a universal Neuron (1) or Neuron Bag (N)."""
+    """Return the neuron count represented by an ordinary Neuron (1) or Neuron Bag (N)."""
     if "units" in node.params and node.params["units"] is not None:
         return max(1, int(node.params["units"]))
     if node.type == "kohonen_grid":
@@ -64,7 +62,7 @@ def effective_units(node: NodeSpec) -> int:
 
 
 def infer_grid_shape(total_units: int, nodes: list[NodeSpec]) -> tuple[int, int]:
-    """Infer a 2D (rows, cols) lattice layout for `total_units` neurons across 1+ blocks."""
+    """Infer a 2D (rows, cols) arrangement for `total_units` neurons across 1+ ordinary bags/neurons."""
     for n in nodes:
         r = n.params.get("rows")
         c = n.params.get("cols")
@@ -77,17 +75,34 @@ def infer_grid_shape(total_units: int, nodes: list[NodeSpec]) -> tuple[int, int]
     return 1, total_units
 
 
-def _is_recurrent_edge(node_map: dict[str, NodeSpec], src_id: str, dst_id: str) -> bool:
-    """Allow explicit self-loops or lateral edges between recurrent Hopfield neuron blocks."""
-    s = node_map.get(src_id)
-    t = node_map.get(dst_id)
-    if s is None or t is None:
+def _has_self_loop(spec: GraphSpec, node_id: str) -> bool:
+    return any(e.source == node_id and e.target == node_id for e in spec.edges)
+
+
+def _incident_nodes(spec: GraphSpec, node_id: str) -> list[NodeSpec]:
+    node_map = {n.id: n for n in spec.nodes}
+    res: list[NodeSpec] = []
+    for e in spec.edges:
+        if e.source == e.target:
+            continue
+        if e.source == node_id and e.target in node_map:
+            res.append(node_map[e.target])
+        elif e.target == node_id and e.source in node_map:
+            res.append(node_map[e.source])
+    return res
+
+
+def _is_allowed_recurrent_self_edge(spec: GraphSpec, src_id: str, dst_id: str) -> bool:
+    """Self-edges on ordinary Neuron/Bag nodes represent recurrent feedback synapses."""
+    if src_id != dst_id:
         return False
-    return effective_rule(s) == "hopfield" and effective_rule(t) == "hopfield"
+    node_map = {n.id: n for n in spec.nodes}
+    n = node_map.get(src_id)
+    return n is not None and n.type in NEURAL_NODE_TYPES
 
 
 def _topological_sort(spec: GraphSpec) -> list[NodeSpec]:
-    """Return nodes in topological order; raise if feedforward graph has a cycle."""
+    """Return nodes in topological order (ignoring recurrent self-loops on neural blocks)."""
     node_map = {n.id: n for n in spec.nodes}
     indeg: dict[str, int] = {n.id: 0 for n in spec.nodes}
     adj: dict[str, list[str]] = {n.id: [] for n in spec.nodes}
@@ -95,10 +110,10 @@ def _topological_sort(spec: GraphSpec) -> list[NodeSpec]:
     for e in spec.edges:
         if e.source not in node_map or e.target not in node_map:
             raise GraphCompilationError(f"Edge {e.id!r} references an unknown node.")
-        if _is_recurrent_edge(node_map, e.source, e.target):
+        if _is_allowed_recurrent_self_edge(spec, e.source, e.target):
             continue
         if e.source == e.target:
-            raise GraphCompilationError(f"Self-loop detected on node {e.source!r}.")
+            raise GraphCompilationError(f"Self-loop detected on non-neural node {e.source!r}.")
         adj[e.source].append(e.target)
         indeg[e.target] += 1
 
@@ -114,21 +129,24 @@ def _topological_sort(spec: GraphSpec) -> list[NodeSpec]:
 
     if len(order) != len(spec.nodes):
         raise GraphCompilationError(
-            "Graph contains a cycle. Connect feedforward layers in a directed acyclic flow "
-            "(or set neuron rule to 'hopfield' for recurrent associative memory)."
+            "Graph contains a feedforward cycle. Use a self-loop on a Neuron Bag (with Hebbian Rule) "
+            "for recurrent associative memory, and keep feedforward stages acyclic."
         )
     return order
 
 
-def _reachable_chain(spec: GraphSpec, start_id: str) -> list[NodeSpec]:
-    """Return all nodes reachable from start_id in topological order."""
+def _connected_component_from(spec: GraphSpec, start_id: str) -> list[NodeSpec]:
+    """Return all nodes connected (directed forward or via attached operator blocks) to start_id."""
     topo = _topological_sort(spec)
-    node_map = {n.id: n for n in spec.nodes}
     adj: dict[str, list[str]] = {n.id: [] for n in spec.nodes}
+    node_map = {n.id: n for n in spec.nodes}
     for e in spec.edges:
-        if _is_recurrent_edge(node_map, e.source, e.target):
+        if e.source == e.target:
             continue
         adj[e.source].append(e.target)
+        # Operator blocks (Neighborhood, Hebbian, Pattern Matcher, Backprop) may attach into a bag
+        if node_map[e.source].type in OPERATOR_NODE_TYPES or node_map[e.target].type in OPERATOR_NODE_TYPES:
+            adj[e.target].append(e.source)
 
     visited: set[str] = set()
     q = deque([start_id])
@@ -176,7 +194,7 @@ def build_dataset_table(
 
 
 def preview_dataset_table(node_type: str, params: dict[str, Any]) -> dict[str, Any]:
-    """Generate or return the editable dataset table for a Dataset or Pattern Bank block."""
+    """Generate or return the editable dataset table for a Dataset (or legacy Pattern Bank) block."""
     custom = params.get("custom_table")
     if isinstance(custom, dict) and custom.get("columns") and custom.get("rows"):
         return {
@@ -186,7 +204,8 @@ def preview_dataset_table(node_type: str, params: dict[str, Any]) -> dict[str, A
             "row_labels": custom.get("row_labels"),
         }
 
-    if node_type == "pattern_bank" or params.get("dataset") == "hopfield_patterns":
+    ds_name = str(params.get("dataset", "xor"))
+    if node_type == "pattern_bank" or ds_name == "hopfield_patterns":
         selected_names = params.get("patterns", ["T", "X", "O"])
         custom_patterns = params.get("custom_patterns")
         bank = make_hopfield_patterns(selected_names)
@@ -200,7 +219,6 @@ def preview_dataset_table(node_type: str, params: dict[str, Any]) -> dict[str, A
         cols = [f"s{i + 1}" for i in range(arr.shape[1])]
         return build_dataset_table(arr, y=None, feature_names=cols, row_labels=names)
 
-    ds_name = str(params.get("dataset", "xor"))
     n_samples = int(params.get("n_samples", 120))
     noise = float(params.get("noise", 0.08))
     seed = int(params.get("seed", 42))
@@ -217,7 +235,7 @@ def preview_dataset_table(node_type: str, params: dict[str, Any]) -> dict[str, A
 
 
 def _resize_hopfield_patterns(patterns: list[list[int]], target_dim: int) -> list[list[int]]:
-    """Adapt stored bipolar patterns if the user changed the total number of Hopfield neurons."""
+    """Adapt stored bipolar patterns if the user changed the total number of neurons in the bag."""
     resized: list[list[int]] = []
     for idx, pat in enumerate(patterns):
         arr = [1 if float(v) > 0 else -1 for v in pat]
@@ -298,7 +316,7 @@ class GraphSession:
             in_dim = self.model.input_dim
             if mat.shape[1] < in_dim:
                 raise ValueError(
-                    f"Kohonen SOM expects at least {in_dim} feature columns, got {mat.shape[1]}."
+                    f"Competitive/SOM map expects at least {in_dim} feature columns, got {mat.shape[1]}."
                 )
             self.X = mat[:, :in_dim].copy()
             self.dataset_table = {
@@ -323,7 +341,6 @@ class GraphSession:
                 row_labels=names,
             )
 
-        # Persist custom_table inside the graph's data node as well
         for n in self.graph.nodes:
             if n.type in ("dataset", "pattern_bank"):
                 n.params["custom_table"] = self.dataset_table
@@ -332,11 +349,12 @@ class GraphSession:
         return self.state_payload()
 
     def export_full_state(self) -> dict[str, Any]:
-        """Export complete project state including graph, dataset table, and full weights."""
+        """Export complete project state including graph, dataset table, and execution weights."""
         return {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "name": self.graph.name,
             "kind": self.kind,
+            "includes_weights": True,
             "graph": self.graph.model_dump(),
             "dataset_table": self.dataset_table,
             "meta": self.meta,
@@ -380,7 +398,7 @@ class GraphSession:
 
 
 def compile_graph(spec: GraphSpec) -> GraphSession:
-    """Validate and compile a visual GraphSpec into a runnable GraphSession."""
+    """Validate and compile a visual GraphSpec of ordinary Neurons/Bags + Operators."""
     if not spec.nodes:
         raise GraphCompilationError("Canvas is empty. Add nodes or load a starter preset.")
 
@@ -390,32 +408,59 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
     data_nodes = [n for n in topo if n.type in ("dataset", "pattern_bank")]
     if not data_nodes:
         raise GraphCompilationError(
-            "Add a Dataset (or Pattern Bank) block and connect it to your Neurons / Neuron Bags."
+            "Add a Dataset block and connect it to your Neurons / Neuron Bags."
         )
     data_node = data_nodes[0]
-    chain = _reachable_chain(spec, data_node.id)
-    neural_nodes = [n for n in chain if n.type in NEURAL_NODE_TYPES]
+    component = _connected_component_from(spec, data_node.id)
+    comp_ids = {n.id for n in component}
+
+    neural_nodes = [n for n in component if n.type in NEURAL_NODE_TYPES]
     if not neural_nodes:
         raise GraphCompilationError(
             "Connect your Dataset block to at least one Neuron or Neuron Bag."
         )
 
-    rules_present = {effective_rule(n) for n in neural_nodes}
+    matchers = [n for n in component if n.type == "pattern_matcher"]
+    neighborhoods = [n for n in component if n.type == "neighborhood"]
+    hebbians = [n for n in component if n.type == "hebbian_rule"]
+    backprops = [n for n in component if n.type == "backprop_rule"]
+
+    has_legacy_hop = any(
+        n.type == "hopfield_memory" or n.params.get("rule") == "hopfield" for n in neural_nodes
+    )
+    has_recurrent_bags = any(_has_self_loop(spec, n.id) for n in neural_nodes)
+    has_legacy_som = any(
+        n.type == "kohonen_grid" or n.params.get("rule") == "competitive" for n in neural_nodes
+    )
 
     # ------------------------------------------------------------------
-    # 1. Hopfield pipeline (built from universal Neuron / Neuron Bag blocks with rule='hopfield')
+    # 1. Associative / Recurrent Hebbian Pipeline (Hopfield)
+    #    Triggered by: `hebbian_rule` operator OR recurrent self-loop on Neuron Bag(s)
     # ------------------------------------------------------------------
-    if "hopfield" in rules_present:
-        hop_nodes = [n for n in neural_nodes if effective_rule(n) == "hopfield"]
+    if hebbians or has_recurrent_bags or has_legacy_hop:
+        # Identify which ordinary Neuron/Bag nodes participate in the recurrent memory:
+        hop_nodes = [
+            n
+            for n in neural_nodes
+            if _has_self_loop(spec, n.id)
+            or n.type == "hopfield_memory"
+            or n.params.get("rule") == "hopfield"
+            or any(nb.type == "hebbian_rule" for nb in _incident_nodes(spec, n.id))
+        ]
+        if not hop_nodes:
+            hop_nodes = [neural_nodes[-1]]
+
         total_units = sum(effective_units(n) for n in hop_nodes)
         if total_units < 2:
             raise GraphCompilationError(
-                "Hopfield associative memory requires at least 2 recurrent neurons (e.g. a Bag of 25 or 2+ Neurons)."
+                "Recurrent associative memory requires at least 2 neurons (e.g. a Neuron Bag of 25 or 2+ Neurons)."
             )
         rows, cols = infer_grid_shape(total_units, hop_nodes)
-        first_hop = hop_nodes[0]
-        seed = int(first_hop.params.get("seed", data_node.params.get("seed", 42)))
-        noise = float(first_hop.params.get("initial_noise", 0.24))
+        hebb_op = hebbians[0] if hebbians else hop_nodes[0]
+        seed = int(hebb_op.params.get("seed", data_node.params.get("seed", 42)))
+        noise = float(
+            hebb_op.params.get("initial_noise", hop_nodes[0].params.get("initial_noise", 0.24))
+        )
 
         custom_tbl = data_node.params.get("custom_table")
         bank = make_hopfield_patterns(data_node.params.get("patterns", ["T", "X", "O"]))
@@ -463,11 +508,44 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         )
 
     # ------------------------------------------------------------------
-    # 2. Kohonen SOM pipeline (built from universal Neuron / Neuron Bag blocks with rule='competitive')
+    # 2. Pattern-Matching / Competitive / Kohonen SOM Pipeline
+    #    Triggered by: `pattern_matcher` (and optional `neighborhood`) connected to ordinary Neuron Bag(s)
     # ------------------------------------------------------------------
-    if "competitive" in rules_present:
-        som_nodes = [n for n in neural_nodes if effective_rule(n) == "competitive"]
-        in_nodes = [n for n in neural_nodes if effective_rule(n) != "competitive"]
+    if matchers or neighborhoods or has_legacy_som:
+        # Determine which ordinary Neuron/Bag blocks are the map neurons vs input neurons:
+        map_nodes: list[NodeSpec] = []
+        if matchers:
+            matcher_ids = {m.id for m in matchers}
+            # Targets of Pattern Matcher (`Pattern Matcher -> Bag`), or if Pattern Matcher attaches sideways
+            targets = [
+                n
+                for n in neural_nodes
+                if any(e.source in matcher_ids and e.target == n.id for e in spec.edges)
+            ]
+            if targets:
+                map_nodes = targets
+        if not map_nodes and neighborhoods:
+            neigh_ids = {nb.id for nb in neighborhoods}
+            map_nodes = [
+                n
+                for n in neural_nodes
+                if any(
+                    (e.source in neigh_ids and e.target == n.id)
+                    or (e.target in neigh_ids and e.source == n.id)
+                    for e in spec.edges
+                )
+            ]
+        if not map_nodes and has_legacy_som:
+            map_nodes = [
+                n
+                for n in neural_nodes
+                if n.type == "kohonen_grid" or n.params.get("rule") == "competitive"
+            ]
+        if not map_nodes:
+            map_nodes = [neural_nodes[-1]]
+
+        map_ids = {n.id for n in map_nodes}
+        in_nodes = [n for n in neural_nodes if n.id not in map_ids]
 
         ds_name = str(data_node.params.get("dataset", "rgb_colors"))
         if ds_name not in ("rgb_colors", "blobs_2d", "ring_2d", "square_2d"):
@@ -499,26 +577,47 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
             in_units = sum(effective_units(n) for n in in_nodes)
             if in_units != X.shape[1]:
                 raise GraphCompilationError(
-                    f"Input neurons/bags total {in_units} units, but dataset has {X.shape[1]} features."
+                    f"Input neurons/bag total {in_units} units, but dataset has {X.shape[1]} features."
                 )
 
-        total_comp = sum(effective_units(n) for n in som_nodes)
-        if total_comp < 2:
+        total_map_units = sum(effective_units(n) for n in map_nodes)
+        if total_map_units < 2:
             raise GraphCompilationError(
-                "Kohonen SOM requires at least 2 competitive neurons (e.g. a Bag of 64 or 2+ competitive Neurons)."
+                "Pattern-matched competitive map requires at least 2 neurons in the target Neuron Bag."
             )
-        rows, cols = infer_grid_shape(total_comp, som_nodes)
-        primary_som = som_nodes[0]
-        lr = float(primary_som.params.get("learning_rate", 0.5))
-        sigma = primary_som.params.get("sigma")
-        neighborhood = str(primary_som.params.get("neighborhood", "gaussian"))
+        rows, cols = infer_grid_shape(total_map_units, map_nodes)
+
+        matcher_op = matchers[0] if matchers else None
+        neigh_op = neighborhoods[0] if neighborhoods else None
+        fallback_node = map_nodes[0]
+
+        lr = float(
+            (neigh_op.params.get("learning_rate") if neigh_op else None)
+            or (matcher_op.params.get("learning_rate") if matcher_op else None)
+            or fallback_node.params.get("learning_rate", 0.5)
+        )
+
+        if neigh_op is not None:
+            neighborhood = str(neigh_op.params.get("neighborhood", "gaussian"))
+            if neighborhood not in ("gaussian", "bubble"):
+                neighborhood = "gaussian"
+            raw_sig = neigh_op.params.get("sigma")
+            sigma = float(raw_sig) if raw_sig is not None else None
+        elif has_legacy_som and not matchers:
+            neighborhood = str(fallback_node.params.get("neighborhood", "gaussian"))
+            raw_sig = fallback_node.params.get("sigma")
+            sigma = float(raw_sig) if raw_sig is not None else None
+        else:
+            # Pattern Matcher alone (without Neighborhood operator) -> pure Winner-Take-All (BMU only)!
+            neighborhood = "bubble"
+            sigma = 0.5
 
         model = KohonenSOM(
             rows=rows,
             cols=cols,
             input_dim=X.shape[1],
             learning_rate=lr,
-            sigma=float(sigma) if sigma is not None else None,
+            sigma=sigma,
             neighborhood=neighborhood,
             seed=seed,
         )
@@ -531,11 +630,17 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
             model=model,
             X=X,
             dataset_table=ds_table,
-            meta={**meta, "name": spec.name},
+            meta={
+                **meta,
+                "name": spec.name,
+                "has_neighborhood": bool(neigh_op or has_legacy_som),
+                "metric": str(matcher_op.params.get("metric", "euclidean")) if matcher_op else "euclidean",
+            },
         )
 
     # ------------------------------------------------------------------
-    # 3. MLP pipeline (unified depth-based compilation of Neuron / Neuron Bag blocks)
+    # 3. Feedforward Supervised Pipeline (MLP)
+    #    Ordinary Neurons & Bags arranged in depth stages (+ optional `backprop_rule`)
     # ------------------------------------------------------------------
     ds_name = str(data_node.params.get("dataset", "xor"))
     if ds_name not in ("xor_table", "xor", "circles", "moons", "linear", "spiral"):
@@ -550,7 +655,7 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         cols_list = [str(c) for c in custom_tbl["columns"]]
         if mat.shape[1] < 2:
             raise GraphCompilationError(
-                "Supervised MLP dataset requires at least 2 columns (features + target y)."
+                "Supervised feedforward dataset requires at least 2 columns (features + target y)."
             )
         X = mat[:, :-1]
         y = mat[:, -1:]
@@ -560,27 +665,39 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         ds_table = build_dataset_table(X, y=y, feature_names=["x1", "x2"])
 
     depth: dict[str, int] = {data_node.id: 0}
-    for node in chain:
-        if node.id == data_node.id:
+    for node in topo:
+        if node.id == data_node.id or node.id not in comp_ids:
+            continue
+        if node.type in OPERATOR_NODE_TYPES:
             continue
         parent_depths = [
-            depth[e.source] for e in spec.edges if e.target == node.id and e.source in depth
+            depth[e.source]
+            for e in spec.edges
+            if e.target == node.id and e.source in depth and e.source != e.target
         ]
-        depth[node.id] = (max(parent_depths) + 1) if parent_depths else 1
+        if parent_depths:
+            depth[node.id] = max(parent_depths) + 1
 
     grouped: dict[int, list[NodeSpec]] = {}
     for n in neural_nodes:
-        grouped.setdefault(depth[n.id], []).append(n)
+        if n.id in depth:
+            grouped.setdefault(depth[n.id], []).append(n)
     sorted_depths = sorted(grouped.keys())
     if len(sorted_depths) < 2:
         raise GraphCompilationError(
-            "Connect at least two stages of Neurons/Bags from the Dataset (e.g. Input Bag -> Hidden Bag -> Output Neuron)."
+            "Connect at least two stages of Neurons / Neuron Bags from the Dataset "
+            "(or attach Pattern Matcher / Hebbian Rule for unsupervised/recurrent learning)."
         )
 
     layer_sizes: list[int] = []
     activations: list[str] = []
-    learning_rate = float(data_node.params.get("learning_rate", 0.35))
-    momentum = float(data_node.params.get("momentum", 0.4))
+    learning_rate = float(data_node.params.get("learning_rate", 0.4))
+    momentum = float(data_node.params.get("momentum", 0.5))
+
+    if backprops:
+        bp = backprops[0]
+        learning_rate = float(bp.params.get("learning_rate", learning_rate))
+        momentum = float(bp.params.get("momentum", momentum))
 
     for d_idx, d in enumerate(sorted_depths):
         grp = grouped[d]
@@ -588,33 +705,30 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         is_last = d_idx == len(sorted_depths) - 1
 
         if is_first:
-            if any(n.type == "input_layer" or effective_rule(n) == "input" for n in grp):
-                explicit_sum = sum(effective_units(n) for n in grp)
-                units = explicit_sum if explicit_sum == X.shape[1] else X.shape[1]
-            else:
-                units = sum(effective_units(n) for n in grp)
-                if all(effective_units(n) == 1 for n in grp) and units != X.shape[1]:
-                    units = X.shape[1]
+            units = sum(effective_units(n) for n in grp)
+            if all(effective_units(n) == 1 for n in grp) and units != X.shape[1]:
+                units = X.shape[1]
             layer_sizes.append(units)
         else:
             units = sum(effective_units(n) for n in grp)
             if is_last:
                 units = max(1, y.shape[1] if y is not None else 1)
-            for n in grp:
-                if "learning_rate" in n.params:
-                    learning_rate = float(n.params["learning_rate"])
-                if "momentum" in n.params:
-                    momentum = float(n.params["momentum"])
+            if not backprops:
+                for n in grp:
+                    if "learning_rate" in n.params:
+                        learning_rate = float(n.params["learning_rate"])
+                    if "momentum" in n.params:
+                        momentum = float(n.params["momentum"])
             default_act = "sigmoid" if is_last else "tanh"
             act = str(grp[0].params.get("activation", default_act))
-            if act in ("sign", "distance"):
+            if act not in ("linear", "sigmoid", "tanh", "relu"):
                 act = default_act
             layer_sizes.append(units)
             activations.append(act)
 
     if layer_sizes[0] != X.shape[1]:
         raise GraphCompilationError(
-            f"Input stage has {layer_sizes[0]} units, but dataset has {X.shape[1]} features."
+            f"First Neuron/Bag stage has {layer_sizes[0]} units, but dataset has {X.shape[1]} features."
         )
 
     model = MLP(
@@ -682,66 +796,69 @@ class SessionManager:
 
 
 def get_presets() -> list[dict[str, Any]]:
-    """Return starter graphs where MLP, Kohonen, and Hopfield all share the Neuron/Bag building block."""
+    """Starter presets built strictly from ordinary Neurons/Bags + reusable algorithmic elements."""
     return [
         {
             "id": "mlp_xor",
-            "title": "MLP — XOR (Bag → Neuron)",
-            "subtitle": "Input Bag(2) → Hidden Bag(6) → Output Neuron",
+            "title": "MLP — XOR (Bags + Backprop)",
+            "subtitle": "Bag(2) → Bag(6) → Neuron(1) → Error/Backprop",
             "kind": "mlp",
             "graph": {
-                "name": "MLP XOR (Bag → Neuron)",
+                "name": "MLP XOR",
                 "nodes": [
                     {
                         "id": "ds1",
                         "type": "dataset",
                         "label": "XOR Dataset",
-                        "x": 40,
-                        "y": 175,
+                        "x": 35,
+                        "y": 170,
                         "params": {"dataset": "xor", "n_samples": 120, "noise": 0.08, "seed": 42},
                     },
                     {
-                        "id": "in1",
+                        "id": "b_in",
                         "type": "neuron",
-                        "label": "Input Bag",
-                        "x": 250,
-                        "y": 145,
-                        "params": {"units": 2, "rule": "input", "activation": "linear"},
+                        "label": "Bag (2)",
+                        "x": 235,
+                        "y": 140,
+                        "params": {"units": 2, "activation": "linear"},
                     },
                     {
-                        "id": "h1",
+                        "id": "b_hid",
                         "type": "neuron",
-                        "label": "Hidden Bag",
-                        "x": 450,
-                        "y": 145,
-                        "params": {"units": 6, "rule": "perceptron", "activation": "tanh"},
+                        "label": "Bag (6)",
+                        "x": 420,
+                        "y": 140,
+                        "params": {"units": 6, "activation": "tanh"},
                     },
                     {
-                        "id": "out1",
+                        "id": "n_out",
                         "type": "neuron",
-                        "label": "Output",
-                        "x": 650,
-                        "y": 185,
-                        "params": {
-                            "units": 1,
-                            "rule": "perceptron",
-                            "activation": "sigmoid",
-                            "learning_rate": 0.45,
-                            "momentum": 0.5,
-                        },
+                        "label": "Out",
+                        "x": 605,
+                        "y": 180,
+                        "params": {"units": 1, "activation": "sigmoid"},
+                    },
+                    {
+                        "id": "op_bp",
+                        "type": "backprop_rule",
+                        "label": "Error / Backprop",
+                        "x": 745,
+                        "y": 182,
+                        "params": {"loss": "mse", "learning_rate": 0.45, "momentum": 0.5},
                     },
                 ],
                 "edges": [
-                    {"id": "e1", "source": "ds1", "target": "in1"},
-                    {"id": "e2", "source": "in1", "target": "h1"},
-                    {"id": "e3", "source": "h1", "target": "out1"},
+                    {"id": "e1", "source": "ds1", "target": "b_in"},
+                    {"id": "e2", "source": "b_in", "target": "b_hid"},
+                    {"id": "e3", "source": "b_hid", "target": "n_out"},
+                    {"id": "e4", "source": "n_out", "target": "op_bp"},
                 ],
             },
         },
         {
             "id": "mlp_neurons",
-            "title": "MLP — Neuron-by-Neuron (XOR)",
-            "subtitle": "2 Input Neurons → 4 Hidden Neurons → Output Neuron",
+            "title": "MLP — Neuron-by-Neuron (4×3 XOR)",
+            "subtitle": "2 Neurons → 4 Neurons → 1 Neuron → Backprop",
             "kind": "mlp",
             "graph": {
                 "name": "MLP Neuron-by-Neuron",
@@ -750,7 +867,7 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "ds1",
                         "type": "dataset",
                         "label": "XOR Table (4×3)",
-                        "x": 35,
+                        "x": 30,
                         "y": 170,
                         "params": {"dataset": "xor_table", "n_samples": 4, "noise": 0.0, "seed": 42},
                     },
@@ -758,63 +875,65 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "in1",
                         "type": "neuron",
                         "label": "x1",
-                        "x": 235,
+                        "x": 220,
                         "y": 130,
-                        "params": {"units": 1, "rule": "input", "activation": "linear"},
+                        "params": {"units": 1, "activation": "linear"},
                     },
                     {
                         "id": "in2",
                         "type": "neuron",
                         "label": "x2",
-                        "x": 235,
+                        "x": 220,
                         "y": 230,
-                        "params": {"units": 1, "rule": "input", "activation": "linear"},
+                        "params": {"units": 1, "activation": "linear"},
                     },
                     {
                         "id": "n1",
                         "type": "neuron",
                         "label": "h1",
-                        "x": 430,
+                        "x": 405,
                         "y": 60,
-                        "params": {"units": 1, "rule": "perceptron", "activation": "tanh"},
+                        "params": {"units": 1, "activation": "tanh"},
                     },
                     {
                         "id": "n2",
                         "type": "neuron",
                         "label": "h2",
-                        "x": 430,
+                        "x": 405,
                         "y": 140,
-                        "params": {"units": 1, "rule": "perceptron", "activation": "tanh"},
+                        "params": {"units": 1, "activation": "tanh"},
                     },
                     {
                         "id": "n3",
                         "type": "neuron",
                         "label": "h3",
-                        "x": 430,
+                        "x": 405,
                         "y": 220,
-                        "params": {"units": 1, "rule": "perceptron", "activation": "tanh"},
+                        "params": {"units": 1, "activation": "tanh"},
                     },
                     {
                         "id": "n4",
                         "type": "neuron",
                         "label": "h4",
-                        "x": 430,
+                        "x": 405,
                         "y": 300,
-                        "params": {"units": 1, "rule": "perceptron", "activation": "tanh"},
+                        "params": {"units": 1, "activation": "tanh"},
                     },
                     {
                         "id": "out1",
                         "type": "neuron",
-                        "label": "Output",
-                        "x": 635,
+                        "label": "Out",
+                        "x": 595,
                         "y": 180,
-                        "params": {
-                            "units": 1,
-                            "rule": "perceptron",
-                            "activation": "sigmoid",
-                            "learning_rate": 0.55,
-                            "momentum": 0.6,
-                        },
+                        "params": {"units": 1, "activation": "sigmoid"},
+                    },
+                    {
+                        "id": "op_bp",
+                        "type": "backprop_rule",
+                        "label": "Error / Backprop",
+                        "x": 730,
+                        "y": 182,
+                        "params": {"loss": "mse", "learning_rate": 0.55, "momentum": 0.6},
                     },
                 ],
                 "edges": [
@@ -832,13 +951,14 @@ def get_presets() -> list[dict[str, Any]]:
                     {"id": "e10", "source": "n2", "target": "out1"},
                     {"id": "e11", "source": "n3", "target": "out1"},
                     {"id": "e12", "source": "n4", "target": "out1"},
+                    {"id": "e13", "source": "out1", "target": "op_bp"},
                 ],
             },
         },
         {
             "id": "mlp_circles",
             "title": "MLP — Concentric Circles",
-            "subtitle": "Bag(2) → Bag(8) → Bag(4) → Neuron(1)",
+            "subtitle": "Bag(2) → Bag(8) → Bag(4) → Neuron(1) → Backprop",
             "kind": "mlp",
             "graph": {
                 "name": "MLP Concentric Circles",
@@ -846,48 +966,50 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "ds1",
                         "type": "dataset",
-                        "label": "Dataset (Circles)",
-                        "x": 35,
+                        "label": "Circles Dataset",
+                        "x": 30,
                         "y": 165,
                         "params": {"dataset": "circles", "n_samples": 160, "noise": 0.07, "seed": 7},
                     },
                     {
                         "id": "in1",
                         "type": "neuron",
-                        "label": "Input Bag",
-                        "x": 235,
+                        "label": "Bag (2)",
+                        "x": 225,
                         "y": 140,
-                        "params": {"units": 2, "rule": "input", "activation": "linear"},
+                        "params": {"units": 2, "activation": "linear"},
                     },
                     {
                         "id": "h1",
                         "type": "neuron",
-                        "label": "Hidden 1",
-                        "x": 420,
+                        "label": "Bag (8)",
+                        "x": 395,
                         "y": 95,
-                        "params": {"units": 8, "rule": "perceptron", "activation": "tanh"},
+                        "params": {"units": 8, "activation": "tanh"},
                     },
                     {
                         "id": "h2",
                         "type": "neuron",
-                        "label": "Hidden 2",
-                        "x": 605,
+                        "label": "Bag (4)",
+                        "x": 565,
                         "y": 185,
-                        "params": {"units": 4, "rule": "perceptron", "activation": "tanh"},
+                        "params": {"units": 4, "activation": "tanh"},
                     },
                     {
                         "id": "out1",
                         "type": "neuron",
-                        "label": "Output",
-                        "x": 790,
+                        "label": "Out",
+                        "x": 725,
                         "y": 180,
-                        "params": {
-                            "units": 1,
-                            "rule": "perceptron",
-                            "activation": "sigmoid",
-                            "learning_rate": 0.35,
-                            "momentum": 0.5,
-                        },
+                        "params": {"units": 1, "activation": "sigmoid"},
+                    },
+                    {
+                        "id": "op_bp",
+                        "type": "backprop_rule",
+                        "label": "Error / Backprop",
+                        "x": 850,
+                        "y": 182,
+                        "params": {"loss": "mse", "learning_rate": 0.35, "momentum": 0.5},
                     },
                 ],
                 "edges": [
@@ -895,13 +1017,14 @@ def get_presets() -> list[dict[str, Any]]:
                     {"id": "e2", "source": "in1", "target": "h1"},
                     {"id": "e3", "source": "h1", "target": "h2"},
                     {"id": "e4", "source": "h2", "target": "out1"},
+                    {"id": "e5", "source": "out1", "target": "op_bp"},
                 ],
             },
         },
         {
             "id": "kohonen_rgb",
             "title": "Kohonen SOM — RGB Colors",
-            "subtitle": "Input Bag(3) → Competitive Bag(100 · 10×10)",
+            "subtitle": "Bag(3) → Pattern Matcher → Bag(100) + Neighborhood",
             "kind": "kohonen",
             "graph": {
                 "name": "Kohonen RGB Color Map",
@@ -909,55 +1032,56 @@ def get_presets() -> list[dict[str, Any]]:
                     {
                         "id": "ds1",
                         "type": "dataset",
-                        "label": "RGB Palette Data",
-                        "x": 50,
-                        "y": 170,
+                        "label": "RGB Dataset",
+                        "x": 35,
+                        "y": 175,
                         "params": {"dataset": "rgb_colors", "n_samples": 160, "seed": 42},
                     },
                     {
-                        "id": "in_rgb",
+                        "id": "b_in",
                         "type": "neuron",
-                        "label": "RGB Input",
-                        "x": 270,
-                        "y": 140,
-                        "params": {"units": 3, "rule": "input", "activation": "linear"},
+                        "label": "Bag (3)",
+                        "x": 235,
+                        "y": 145,
+                        "params": {"units": 3, "activation": "linear"},
                     },
                     {
-                        "id": "som1",
-                        "type": "neuron",
-                        "label": "Kohonen Bag (10×10)",
-                        "x": 490,
-                        "y": 140,
-                        "params": {
-                            "units": 100,
-                            "rows": 10,
-                            "cols": 10,
-                            "rule": "competitive",
-                            "activation": "distance",
-                            "learning_rate": 0.5,
-                            "neighborhood": "gaussian",
-                        },
+                        "id": "op_match",
+                        "type": "pattern_matcher",
+                        "label": "Pattern Matcher",
+                        "x": 375,
+                        "y": 187,
+                        "params": {"metric": "euclidean", "competition": "wta"},
                     },
                     {
-                        "id": "vis1",
-                        "type": "visualizer",
-                        "label": "U-Matrix & Map",
-                        "x": 700,
-                        "y": 170,
-                        "params": {},
+                        "id": "b_map",
+                        "type": "neuron",
+                        "label": "Bag (100)",
+                        "x": 595,
+                        "y": 145,
+                        "params": {"units": 100, "rows": 10, "cols": 10, "activation": "linear"},
+                    },
+                    {
+                        "id": "op_neigh",
+                        "type": "neighborhood",
+                        "label": "Neighborhood",
+                        "x": 555,
+                        "y": 315,
+                        "params": {"neighborhood": "gaussian", "learning_rate": 0.5},
                     },
                 ],
                 "edges": [
-                    {"id": "e1", "source": "ds1", "target": "in_rgb"},
-                    {"id": "e2", "source": "in_rgb", "target": "som1"},
-                    {"id": "e3", "source": "som1", "target": "vis1"},
+                    {"id": "e1", "source": "ds1", "target": "b_in"},
+                    {"id": "e2", "source": "b_in", "target": "op_match"},
+                    {"id": "e3", "source": "op_match", "target": "b_map"},
+                    {"id": "e4", "source": "op_neigh", "target": "b_map"},
                 ],
             },
         },
         {
             "id": "kohonen_2d",
             "title": "Kohonen SOM — 2D Topology",
-            "subtitle": "2 Input Neurons → Competitive Bag(64 · 8×8)",
+            "subtitle": "2 Neurons → Pattern Matcher → Bag(64) + Neighborhood",
             "kind": "kohonen",
             "graph": {
                 "name": "Kohonen 2D Mesh",
@@ -966,7 +1090,7 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "ds1",
                         "type": "dataset",
                         "label": "2D Ring Data",
-                        "x": 50,
+                        "x": 35,
                         "y": 175,
                         "params": {"dataset": "ring_2d", "n_samples": 180, "seed": 11},
                     },
@@ -974,97 +1098,90 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "in_x",
                         "type": "neuron",
                         "label": "x1",
-                        "x": 265,
-                        "y": 130,
-                        "params": {"units": 1, "rule": "input", "activation": "linear"},
+                        "x": 235,
+                        "y": 135,
+                        "params": {"units": 1, "activation": "linear"},
                     },
                     {
                         "id": "in_y",
                         "type": "neuron",
                         "label": "x2",
-                        "x": 265,
+                        "x": 235,
                         "y": 230,
-                        "params": {"units": 1, "rule": "input", "activation": "linear"},
+                        "params": {"units": 1, "activation": "linear"},
                     },
                     {
-                        "id": "som1",
+                        "id": "op_match",
+                        "type": "pattern_matcher",
+                        "label": "Pattern Matcher",
+                        "x": 370,
+                        "y": 185,
+                        "params": {"metric": "euclidean", "competition": "wta"},
+                    },
+                    {
+                        "id": "b_map",
                         "type": "neuron",
-                        "label": "Kohonen Bag (8×8)",
-                        "x": 485,
-                        "y": 140,
-                        "params": {
-                            "units": 64,
-                            "rows": 8,
-                            "cols": 8,
-                            "rule": "competitive",
-                            "activation": "distance",
-                            "learning_rate": 0.45,
-                            "neighborhood": "gaussian",
-                        },
+                        "label": "Bag (64)",
+                        "x": 590,
+                        "y": 145,
+                        "params": {"units": 64, "rows": 8, "cols": 8, "activation": "linear"},
                     },
                     {
-                        "id": "vis1",
-                        "type": "visualizer",
-                        "label": "Mesh & U-Matrix",
-                        "x": 700,
-                        "y": 175,
-                        "params": {},
+                        "id": "op_neigh",
+                        "type": "neighborhood",
+                        "label": "Neighborhood",
+                        "x": 550,
+                        "y": 315,
+                        "params": {"neighborhood": "gaussian", "learning_rate": 0.45},
                     },
                 ],
                 "edges": [
                     {"id": "e1", "source": "ds1", "target": "in_x"},
                     {"id": "e2", "source": "ds1", "target": "in_y"},
-                    {"id": "e3", "source": "in_x", "target": "som1"},
-                    {"id": "e4", "source": "in_y", "target": "som1"},
-                    {"id": "e5", "source": "som1", "target": "vis1"},
+                    {"id": "e3", "source": "in_x", "target": "op_match"},
+                    {"id": "e4", "source": "in_y", "target": "op_match"},
+                    {"id": "e5", "source": "op_match", "target": "b_map"},
+                    {"id": "e6", "source": "op_neigh", "target": "b_map"},
                 ],
             },
         },
         {
             "id": "hopfield_5x5",
-            "title": "Hopfield — 5×5 Associative Memory",
-            "subtitle": "Patterns (T, X, O) → Recurrent Bag(25 · 5×5)",
+            "title": "Hopfield — Associative Memory",
+            "subtitle": "Patterns → Ordinary Bag(25 ↻) + Hebbian Plasticity",
             "kind": "hopfield",
             "graph": {
                 "name": "Hopfield 5x5 Memory",
                 "nodes": [
                     {
-                        "id": "pb1",
-                        "type": "pattern_bank",
-                        "label": "Pattern Bank (T, X, O)",
-                        "x": 65,
-                        "y": 170,
-                        "params": {"patterns": ["T", "X", "O"]},
+                        "id": "ds_pat",
+                        "type": "dataset",
+                        "label": "Patterns (T, X, O)",
+                        "x": 55,
+                        "y": 175,
+                        "params": {"dataset": "hopfield_patterns", "patterns": ["T", "X", "O"]},
                     },
                     {
-                        "id": "hop1",
+                        "id": "b_mem",
                         "type": "neuron",
-                        "label": "Hopfield Bag (25)",
-                        "x": 370,
-                        "y": 140,
-                        "params": {
-                            "units": 25,
-                            "rows": 5,
-                            "cols": 5,
-                            "rule": "hopfield",
-                            "activation": "sign",
-                            "initial_noise": 0.24,
-                            "seed": 42,
-                        },
+                        "label": "Bag (25)",
+                        "x": 375,
+                        "y": 145,
+                        "params": {"units": 25, "rows": 5, "cols": 5, "activation": "sign"},
                     },
                     {
-                        "id": "vis1",
-                        "type": "visualizer",
-                        "label": "Attractor & Energy",
-                        "x": 640,
-                        "y": 170,
-                        "params": {},
+                        "id": "op_hebb",
+                        "type": "hebbian_rule",
+                        "label": "Hebbian Rule",
+                        "x": 335,
+                        "y": 315,
+                        "params": {"rule": "outer_product", "initial_noise": 0.24, "seed": 42},
                     },
                 ],
                 "edges": [
-                    {"id": "e1", "source": "pb1", "target": "hop1"},
-                    {"id": "e_rec", "source": "hop1", "target": "hop1"},
-                    {"id": "e2", "source": "hop1", "target": "vis1"},
+                    {"id": "e1", "source": "ds_pat", "target": "b_mem"},
+                    {"id": "e_rec", "source": "b_mem", "target": "b_mem"},
+                    {"id": "e_hebb", "source": "op_hebb", "target": "b_mem"},
                 ],
             },
         },

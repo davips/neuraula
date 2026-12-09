@@ -7,11 +7,18 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 NodeType = Literal[
+    # Data & visualization
     "dataset",
     "pattern_bank",
-    "neuron",
     "visualizer",
-    # Backward-compatible legacy aliases normalized to universal 'neuron' building blocks:
+    # Universal neural structural block (units=1 -> single neuron, units>1 -> ordinary bag of neurons)
+    "neuron",
+    # Reusable algorithmic operator blocks
+    "pattern_matcher",
+    "neighborhood",
+    "hebbian_rule",
+    "backprop_rule",
+    # Backward-compatible legacy aliases
     "input_layer",
     "dense_layer",
     "output_layer",
@@ -61,6 +68,25 @@ class DatasetTablePayload(BaseModel):
     rows: list[list[float]]
     has_target: bool = False
     row_labels: list[str] | None = None
+
+
+class ProjectAutoSaveRequest(BaseModel):
+    """Auto-saved graph and configuration state (saved automatically on every edit)."""
+
+    name: str = "Untitled Network"
+    graph: GraphSpec
+    dataset_table: DatasetTablePayload | None = None
+    ui_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class NetExecutionSaveRequest(BaseModel):
+    """Explicit save of a running or executed network's weights and execution state."""
+
+    name: str = "Untitled Network"
+    session_id: str | None = None
+    graph: GraphSpec
+    dataset_table: DatasetTablePayload | None = None
+    ui_config: dict[str, Any] = Field(default_factory=dict)
 
 
 class SessionRestoreRequest(BaseModel):

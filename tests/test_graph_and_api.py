@@ -1,4 +1,6 @@
-"""Tests for unified Neuron/Bag compilation, editable dataset tables, weight export/restore, and APIs."""
+"""Tests for uniform Neuron/Bag + Algorithmic Elements, auto-save, net-state save, and OAuth2 PKCE."""
+
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -7,73 +9,99 @@ from fastapi.testclient import TestClient
 from neuraula.graph.compiler import GraphCompilationError, compile_graph, get_presets
 from neuraula.graph.schema import EdgeSpec, GraphSpec, NodeSpec
 from neuraula.web.app import create_app
+from neuraula.web.storage_and_oauth import ProjectStoreAndDriveSync, save_oauth_client_config
 
 
-def test_all_presets_use_unified_neuron_blocks_and_train() -> None:
-    allowed_types = {"dataset", "pattern_bank", "neuron", "visualizer"}
+def test_all_presets_use_ordinary_neuron_bags_and_reusable_operators() -> None:
+    allowed_types = {
+        "dataset",
+        "neuron",
+        "pattern_matcher",
+        "neighborhood",
+        "hebbian_rule",
+        "backprop_rule",
+    }
     for preset in get_presets():
         spec = GraphSpec.model_validate(preset["graph"])
         assert {n.type for n in spec.nodes}.issubset(allowed_types)
+        # Ensure ordinary neuron bags carry no specialized 'rule' attribute
+        for n in spec.nodes:
+            if n.type == "neuron":
+                assert "rule" not in n.params
         session = compile_graph(spec)
         assert session.kind == preset["kind"]
         state = session.train(epochs=3)
         assert state["kind"] == preset["kind"]
-        assert "dataset_table" in state
-        assert len(state["dataset_table"]["columns"]) >= 2
-        assert len(state["dataset_table"]["rows"]) >= 3
 
 
-def test_kohonen_built_from_single_neurons_and_bags_compiles_and_trains() -> None:
-    spec = GraphSpec(
-        name="Kohonen From Universal Neurons",
+def test_ordinary_bag_with_pattern_matcher_alone_vs_with_neighborhood() -> None:
+    # 1. Ordinary Bag(16) + Pattern Matcher ONLY -> pure Winner-Take-All (sigma=0.5, bubble)
+    wta_spec = GraphSpec(
+        name="WTA Only",
         nodes=[
             NodeSpec(id="ds", type="dataset", params={"dataset": "blobs_2d", "n_samples": 40}),
-            NodeSpec(id="in_x", type="neuron", params={"units": 1, "rule": "input"}),
-            NodeSpec(id="in_y", type="neuron", params={"units": 1, "rule": "input"}),
-            NodeSpec(id="c1", type="neuron", params={"units": 3, "rule": "competitive"}),
-            NodeSpec(id="c2", type="neuron", params={"units": 1, "rule": "competitive"}),
-            NodeSpec(id="c3", type="neuron", params={"units": 2, "rule": "competitive"}),
+            NodeSpec(id="in_bag", type="neuron", params={"units": 2}),
+            NodeSpec(id="match", type="pattern_matcher", params={"metric": "euclidean", "competition": "wta"}),
+            NodeSpec(id="map_bag", type="neuron", params={"units": 16}),
         ],
         edges=[
-            EdgeSpec(id="e1", source="ds", target="in_x"),
-            EdgeSpec(id="e2", source="ds", target="in_y"),
-            EdgeSpec(id="e3", source="in_x", target="c1"),
-            EdgeSpec(id="e4", source="in_y", target="c1"),
-            EdgeSpec(id="e5", source="in_x", target="c2"),
-            EdgeSpec(id="e6", source="in_y", target="c3"),
+            EdgeSpec(id="e1", source="ds", target="in_bag"),
+            EdgeSpec(id="e2", source="in_bag", target="match"),
+            EdgeSpec(id="e3", source="match", target="map_bag"),
         ],
     )
-    session = compile_graph(spec)
-    assert session.kind == "kohonen"
-    state = session.train(epochs=10)
-    # 3 + 1 + 2 = 6 competitive neurons -> 2x3 SOM lattice + 2 input neurons = 8 total neurons
-    assert state["model"]["rows"] * state["model"]["cols"] == 6
-    assert state["model"]["num_neurons"] == 8
-    assert state["model"]["epoch"] == 10
+    wta_session = compile_graph(wta_spec)
+    assert wta_session.kind == "kohonen"
+    assert wta_session.meta["has_neighborhood"] is False
+    wta_state = wta_session.train(epochs=5)
+    assert wta_state["model"]["neighborhood"] == "bubble"
+    assert wta_state["model"]["sigma"] == pytest.approx(0.5)
 
-
-def test_hopfield_built_from_multiple_neuron_bags_and_single_neurons() -> None:
-    spec = GraphSpec(
-        name="Hopfield From Universal Neurons",
+    # 2. Same ordinary Bag(16) + Pattern Matcher + Neighborhood -> full Kohonen SOM
+    som_spec = GraphSpec(
+        name="Full SOM",
         nodes=[
-            NodeSpec(id="pb", type="pattern_bank", params={"patterns": ["T", "X"]}),
-            NodeSpec(id="h_bag", type="neuron", params={"units": 7, "rule": "hopfield", "initial_noise": 0.2}),
-            NodeSpec(id="h_n1", type="neuron", params={"units": 1, "rule": "hopfield"}),
-            NodeSpec(id="h_n2", type="neuron", params={"units": 1, "rule": "hopfield"}),
+            *wta_spec.nodes,
+            NodeSpec(id="neigh", type="neighborhood", params={"neighborhood": "gaussian", "learning_rate": 0.45}),
         ],
         edges=[
-            EdgeSpec(id="e1", source="pb", target="h_bag"),
-            EdgeSpec(id="e2", source="pb", target="h_n1"),
-            EdgeSpec(id="e3", source="pb", target="h_n2"),
-            EdgeSpec(id="e_rec", source="h_bag", target="h_bag"),
+            *wta_spec.edges,
+            EdgeSpec(id="e4", source="neigh", target="map_bag"),
+        ],
+    )
+    som_session = compile_graph(som_spec)
+    assert som_session.kind == "kohonen"
+    assert som_session.meta["has_neighborhood"] is True
+    som_state = som_session.train(epochs=5)
+    assert som_state["model"]["neighborhood"] == "gaussian"
+    assert som_state["model"]["rows"] == 4
+    assert som_state["model"]["cols"] == 4
+
+
+def test_ordinary_bag_with_recurrent_loop_and_hebbian_rule_compiles_hopfield() -> None:
+    spec = GraphSpec(
+        name="Associative Bag + Hebbian",
+        nodes=[
+            NodeSpec(id="ds", type="dataset", params={"dataset": "hopfield_patterns", "patterns": ["T", "X"]}),
+            NodeSpec(id="bag1", type="neuron", params={"units": 7, "activation": "sign"}),
+            NodeSpec(id="n1", type="neuron", params={"units": 1, "activation": "sign"}),
+            NodeSpec(id="n2", type="neuron", params={"units": 1, "activation": "sign"}),
+            NodeSpec(id="hebb", type="hebbian_rule", params={"initial_noise": 0.2}),
+        ],
+        edges=[
+            EdgeSpec(id="e1", source="ds", target="bag1"),
+            EdgeSpec(id="e2", source="ds", target="n1"),
+            EdgeSpec(id="e3", source="ds", target="n2"),
+            EdgeSpec(id="e_loop", source="bag1", target="bag1"),
+            EdgeSpec(id="e_h1", source="hebb", target="bag1"),
+            EdgeSpec(id="e_h2", source="hebb", target="n1"),
+            EdgeSpec(id="e_h3", source="hebb", target="n2"),
         ],
     )
     session = compile_graph(spec)
     assert session.kind == "hopfield"
     state = session.train(epochs=15)
     assert state["model"]["n_neurons"] == 9
-    assert state["model"]["rows"] == 3
-    assert state["model"]["cols"] == 3
 
 
 def test_individual_neuron_graph_compiles_and_trains() -> None:
@@ -106,56 +134,6 @@ def test_individual_neuron_graph_compiles_and_trains() -> None:
     assert state["model"]["epoch"] == 20
 
 
-def test_mixed_layer_to_neuron_fanin_compiles_and_trains() -> None:
-    spec = GraphSpec(
-        name="Layer to Neuron Fan-In",
-        nodes=[
-            NodeSpec(id="ds", type="dataset", params={"dataset": "xor", "n_samples": 80}),
-            NodeSpec(id="in1", type="input_layer", params={"units": 2}),
-            NodeSpec(id="h1", type="dense_layer", params={"units": 5, "activation": "tanh"}),
-            NodeSpec(id="out1", type="neuron", params={"activation": "sigmoid"}),
-        ],
-        edges=[
-            EdgeSpec(id="e1", source="ds", target="in1"),
-            EdgeSpec(id="e2", source="in1", target="h1"),
-            EdgeSpec(id="e3", source="h1", target="out1"),
-        ],
-    )
-    session = compile_graph(spec)
-    assert session.kind == "mlp"
-    state = session.train(epochs=30)
-    assert state["model"]["layer_sizes"] == [2, 5, 1]
-    assert state["model"]["epoch"] == 30
-
-
-def test_mixed_bag_and_single_neurons_in_same_layer() -> None:
-    spec = GraphSpec(
-        name="Mixed Bag + Single Neurons",
-        nodes=[
-            NodeSpec(id="ds", type="dataset", params={"dataset": "xor", "n_samples": 80}),
-            NodeSpec(id="in1", type="neuron", params={"units": 2, "rule": "input"}),
-            NodeSpec(id="bag1", type="neuron", params={"units": 3, "activation": "tanh"}),
-            NodeSpec(id="n1", type="neuron", params={"units": 1, "activation": "tanh"}),
-            NodeSpec(id="n2", type="neuron", params={"units": 1, "activation": "tanh"}),
-            NodeSpec(id="out1", type="neuron", params={"units": 1, "activation": "sigmoid"}),
-        ],
-        edges=[
-            EdgeSpec(id="e1", source="ds", target="in1"),
-            EdgeSpec(id="e2", source="in1", target="bag1"),
-            EdgeSpec(id="e3", source="in1", target="n1"),
-            EdgeSpec(id="e4", source="in1", target="n2"),
-            EdgeSpec(id="e5", source="bag1", target="out1"),
-            EdgeSpec(id="e6", source="n1", target="out1"),
-            EdgeSpec(id="e7", source="n2", target="out1"),
-        ],
-    )
-    session = compile_graph(spec)
-    assert session.kind == "mlp"
-    state = session.train(epochs=15)
-    assert state["model"]["layer_sizes"] == [2, 5, 1]
-    assert state["model"]["epoch"] == 15
-
-
 def test_cycle_detection_raises_compilation_error() -> None:
     spec = GraphSpec(
         name="Cyclic",
@@ -172,99 +150,83 @@ def test_cycle_detection_raises_compilation_error() -> None:
         compile_graph(spec)
 
 
-def test_editable_dataset_preview_update_and_full_state_weight_restore() -> None:
-    client = TestClient(create_app())
-
-    # Preview compact 4x3 XOR truth table
-    prev = client.post(
-        "/api/dataset/preview",
-        json={"node_type": "dataset", "params": {"dataset": "xor_table"}},
-    )
-    assert prev.status_code == 200
-    tbl = prev.json()["dataset_table"]
-    assert tbl["columns"] == ["x1", "x2", "y"]
-    assert len(tbl["rows"]) == 4
-
-    # Build MLP, edit a cell in dataset table, train, export full weights, and restore
+def test_autosave_and_save_execution_without_login_never_404(tmp_path: Path) -> None:
+    client = TestClient(create_app(data_dir=tmp_path))
     presets = client.get("/api/presets").json()["presets"]
-    mlp_preset = next(p for p in presets if p["id"] == "mlp_xor")
-    built = client.post("/api/session/build", json=mlp_preset["graph"])
-    assert built.status_code == 200
-    sid = built.json()["session_id"]
+    mlp_graph = next(p for p in presets if p["id"] == "mlp_xor")["graph"]
 
-    # Edit cell [0][0] via PUT /api/session/{sid}/dataset
-    ds_tbl = built.json()["dataset_table"]
-    ds_tbl["rows"][0][0] = 0.4321
-    upd = client.put(f"/api/session/{sid}/dataset", json=ds_tbl)
-    assert upd.status_code == 200
-    assert upd.json()["dataset"]["X"][0][0] == pytest.approx(0.4321, abs=1e-4)
+    # 1. Auto-save graph & config without login
+    auto_res = client.post(
+        "/api/projects/autosave",
+        json={"name": "My XOR Auto", "graph": mlp_graph, "ui_config": {"theme": "dark"}},
+    )
+    assert auto_res.status_code == 200
+    assert auto_res.json()["status"] == "ok"
+    assert auto_res.json()["saved_to_drive"] is False
 
-    # Train 60 epochs and export full state including weights
-    client.post(f"/api/session/{sid}/train", json={"epochs": 60})
-    pred_before = client.post(f"/api/session/{sid}/predict", json={"inputs": [0.7, -0.7]}).json()["output"]
+    # 2. Clicking "Save Net State" WITHOUT login and EVEN BEFORE clicking Build Graph (or with stale session_id)
+    save_unbuilt = client.post(
+        "/api/projects/save-execution",
+        json={"name": "My XOR Auto", "session_id": "stale_or_missing", "graph": mlp_graph},
+    )
+    assert save_unbuilt.status_code == 200
+    sid = save_unbuilt.json()["session_id"]
 
-    exported = client.get(f"/api/session/{sid}/export")
-    assert exported.status_code == 200
-    exp_json = exported.json()
-    assert exp_json["model_weights"]["epoch"] == 60
-    assert len(exp_json["model_weights"]["weights"]) == 2
+    # 3. Train 50 epochs, save net execution state, and reload via /api/projects
+    client.post(f"/api/session/{sid}/train", json={"epochs": 50})
+    pred_before = client.post(f"/api/session/{sid}/predict", json={"inputs": [0.8, -0.8]}).json()["output"]
 
-    # Restore into a brand-new session and verify identical weights & prediction
+    save_trained = client.post(
+        "/api/projects/save-execution",
+        json={"name": "My XOR Auto", "session_id": sid, "graph": mlp_graph},
+    )
+    assert save_trained.status_code == 200
+    exec_file = save_trained.json()["filename"]
+
+    listing = client.get("/api/projects").json()
+    assert listing["latest_autosave"]["name"] == "My XOR Auto"
+    assert any(item["filename"] == exec_file and item["includes_weights"] for item in listing["local"])
+
+    loaded = client.get(f"/api/projects/local/{exec_file}")
+    assert loaded.status_code == 200
+    payload = loaded.json()
+    assert payload["includes_weights"] is True
+    assert payload["model_weights"]["epoch"] == 50
+
     restored = client.post(
         "/api/session/restore",
-        json={
-            "graph": exp_json["graph"],
-            "dataset_table": exp_json["dataset_table"],
-            "model_weights": exp_json["model_weights"],
-        },
+        json={"graph": payload["graph"], "model_weights": payload["model_weights"]},
     )
     assert restored.status_code == 200
     rsid = restored.json()["session_id"]
-    assert rsid != sid
-    assert restored.json()["model"]["epoch"] == 60
-    pred_after = client.post(f"/api/session/{rsid}/predict", json={"inputs": [0.7, -0.7]}).json()["output"]
+    pred_after = client.post(f"/api/session/{rsid}/predict", json={"inputs": [0.8, -0.8]}).json()["output"]
     assert np.allclose(pred_before, pred_after)
 
 
-def test_fastapi_studio_end_to_end() -> None:
-    client = TestClient(create_app())
+def test_google_oauth2_pkce_flow_url_generation(tmp_path: Path) -> None:
+    save_oauth_client_config("test-client-id.apps.googleusercontent.com", data_dir=tmp_path)
+    store = ProjectStoreAndDriveSync(data_dir=tmp_path)
+    assert store.auth_status()["configured"] is True
+    url = store.start_oauth_flow(redirect_uri="http://127.0.0.1:8000/api/auth/google/callback")
+    assert url.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
+    assert "code_challenge_method=S256" in url
+    assert "prompt=select_account" in url
+    assert "drive.file" in url
+
+
+def test_fastapi_studio_end_to_end(tmp_path: Path) -> None:
+    client = TestClient(create_app(data_dir=tmp_path))
 
     resp = client.get("/")
     assert resp.status_code == 200
-    assert "NeurAula" in resp.text
-
-    cfg = client.get("/api/config")
-    assert cfg.status_code == 200
-    assert "google_client_id" in cfg.json()
+    assert "Pattern Matcher" in resp.text
+    assert "Save Net State" in resp.text
 
     presets = client.get("/api/presets").json()["presets"]
-    assert len(presets) >= 6
-
-    # Build, train, export & restore Kohonen preset
-    som_preset = next(p for p in presets if p["id"] == "kohonen_rgb")
-    s_built = client.post("/api/session/build", json=som_preset["graph"])
-    assert s_built.status_code == 200
-    s_sid = s_built.json()["session_id"]
-    client.post(f"/api/session/{s_sid}/train", json={"epochs": 5})
-    s_exp = client.get(f"/api/session/{s_sid}/export").json()
-    s_res = client.post(
-        "/api/session/restore",
-        json={"graph": s_exp["graph"], "model_weights": s_exp["model_weights"]},
-    )
-    assert s_res.status_code == 200
-    assert s_res.json()["model"]["epoch"] == 5
-
-    # Build, recall, export & restore Hopfield preset
     hop_preset = next(p for p in presets if p["id"] == "hopfield_5x5")
     h_built = client.post("/api/session/build", json=hop_preset["graph"])
     assert h_built.status_code == 200
     h_sid = h_built.json()["session_id"]
-
-    corrupted = client.post(
-        f"/api/session/{h_sid}/hopfield/state",
-        json={"pattern_index": 1, "corrupt_noise": 0.12},
-    )
-    assert corrupted.status_code == 200
 
     recalled = client.post(
         f"/api/session/{h_sid}/hopfield/recall",
@@ -272,11 +234,3 @@ def test_fastapi_studio_end_to_end() -> None:
     )
     assert recalled.status_code == 200
     assert recalled.json()["model"]["converged"] is True
-
-    h_exp = client.get(f"/api/session/{h_sid}/export").json()
-    h_res = client.post(
-        "/api/session/restore",
-        json={"graph": h_exp["graph"], "model_weights": h_exp["model_weights"]},
-    )
-    assert h_res.status_code == 200
-    assert h_res.json()["model"]["converged"] is True

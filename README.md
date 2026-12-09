@@ -28,11 +28,14 @@ poetry run neuraula serve --host 127.0.0.1 --port 8000
 Then open `http://127.0.0.1:8000` in your browser.
 
 ### Studio Capabilities
-- **Universal Neuron & Bag Building Block**: Every network (MLP, Kohonen SOM, Hopfield, and custom topologies) is built from the same `Neuron` (`40px` circle for `1` neuron) and `Neuron Bag` (`40×120px` elongated stadium for `N` neurons) blocks configured by rule (`perceptron`, `input`, `competitive`, `hopfield`).
-- **Editable Scrollable Dataset Table**: View and edit every dataset cell directly (`≤ 4` rows/columns displayed in full; `> 4` rows/columns displayed partially with vertical and horizontal scrollbars).
-- **Freehand Arbitrary-Region Lasso Selection**: Drag any freehand shape around multiple bags/neurons to multi-select, move, batch-edit, or delete them together.
-- **Scroll Wheel Zoom & Dark/Light High-Contrast Themes**: Toggle mouse-wheel zoom on both the node-graph canvas and metric charts, and invert between pure-black Dark and pure-white Light WCAG high-contrast themes.
-- **Optional Google Drive Auto-Sync & Full Weight Snapshots**: Work offline in Local Mode or optionally sign in with Google (`--google-client-id` or `NEURAULA_GOOGLE_CLIENT_ID`, or paste in the UI modal) to save immediately on login, auto-save named graphs/configs on every edit, and click **Save State + Weights** to persist full trained weights of running or completed networks.
+- **Uniform Neurons & Bags + Reusable Algorithmic Elements**: There are no special "Kohonen" or "Hopfield" neuron bags—every network is built from ordinary `Neuron` (`40px` circle) and `Neuron Bag` (`40×120px` elongated stadium) blocks combined with minimal reusable algorithmic operators:
+  - **`Pattern Matcher` (`⌖`)**: Similarity / distance matching (`euclidean`, `dot`, `cosine`) + Winner-Take-All selection (reusable for SOM, WTA, LVQ, RBF).
+  - **`Neighborhood` (`◎`)**: Lateral topological cooperation across neurons in a bag (`gaussian`, `bubble`; turns WTA into full Kohonen SOM).
+  - **`Hebbian Rule` (`⇄`)**: Correlational synaptic plasticity ($\Delta W \propto x y^T$, combined with a recurrent loop on an ordinary bag for Hopfield / BAM / PCA).
+  - **`Error / Backprop` (`∇`)**: Supervised target loss & gradient backpropagation (`MSE` / `BCE`).
+- **Automatic Config & Graph Save + Explicit Net State Save**: Graph topology, parameters, UI config, and dataset cells auto-save on every edit (`~/.neuraula/projects/` and Google Drive when signed in). Only saving a running/executed network's weights requires clicking **`Save Net State`**.
+- **Tactile 3D Button Elevation & High-Contrast Dark/Light Themes**: Elevated 3D physical buttons, sunken editable inputs, flat dashed status indicators, scroll-wheel chart zoom, freehand arbitrary-region lasso selection, and an editable scrollable dataset spreadsheet.
+- **1-Click OAuth 2.0 + PKCE Google Sign-In**: End-users click **`Sign in with Google`** to pick their active Gmail account in a standard OAuth popup (register the host's OAuth client once via `poetry run neuraula auth-setup client_secret.json`).
 
 ## Testing on a Remote Headless Server (e.g., `ciaagro`)
 
