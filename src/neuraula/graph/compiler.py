@@ -381,20 +381,35 @@ class GraphSession:
         return self.state_payload()
 
     def reset(self) -> dict[str, Any]:
+        next_seed = (
+            int(self.graph.global_seed)
+            if self.graph.global_seed is not None
+            else int(np.random.default_rng().integers(0, 2**31 - 1))
+        )
         if self.kind == "mlp":
             assert isinstance(self.model, MLP)
-            self.model.reset()
+            self.model.reset(seed=next_seed)
         elif self.kind == "kohonen":
             assert isinstance(self.model, KohonenSOM)
+            self.model.seed = next_seed
             if self.X is not None:
                 self.model.init_from_data(self.X)
             else:
-                self.model.reset()
+                self.model.reset(seed=next_seed)
         elif self.kind == "hopfield":
             assert isinstance(self.model, HopfieldNetwork)
+            self.model.seed = next_seed
+            self.model._rng = np.random.default_rng(next_seed)
             if self.model.stored_patterns:
                 self.model.set_state(self.model.stored_patterns[0])
         return self.state_payload()
+
+
+def _resolve_global_seed(spec: GraphSpec, fallback: int = 42) -> int:
+    """Use spec.global_seed when deterministic, or draw a fresh random seed when None."""
+    if spec.global_seed is None:
+        return int(np.random.default_rng().integers(0, 2**31 - 1))
+    return int(spec.global_seed)
 
 
 def compile_graph(spec: GraphSpec) -> GraphSession:
@@ -457,7 +472,7 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
             )
         rows, cols = infer_grid_shape(total_units, hop_nodes)
         hebb_op = hebbians[0] if hebbians else hop_nodes[0]
-        seed = int(hebb_op.params.get("seed", data_node.params.get("seed", 42)))
+        seed = _resolve_global_seed(spec, int(hebb_op.params.get("seed", data_node.params.get("seed", 42))))
         noise = float(
             hebb_op.params.get("initial_noise", hop_nodes[0].params.get("initial_noise", 0.24))
         )
@@ -551,7 +566,7 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         if ds_name not in ("rgb_colors", "blobs_2d", "ring_2d", "square_2d"):
             ds_name = "rgb_colors"
         n_samples = int(data_node.params.get("n_samples", 160))
-        seed = int(data_node.params.get("seed", 42))
+        seed = _resolve_global_seed(spec, int(data_node.params.get("seed", 42)))
 
         custom_tbl = data_node.params.get("custom_table")
         if isinstance(custom_tbl, dict) and custom_tbl.get("rows") and custom_tbl.get("columns"):
@@ -647,7 +662,7 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         ds_name = "xor"
     n_samples = int(data_node.params.get("n_samples", 120))
     noise = float(data_node.params.get("noise", 0.08))
-    seed = int(data_node.params.get("seed", 42))
+    seed = _resolve_global_seed(spec, int(data_node.params.get("seed", 42)))
 
     custom_tbl = data_node.params.get("custom_table")
     if isinstance(custom_tbl, dict) and custom_tbl.get("rows") and custom_tbl.get("columns"):

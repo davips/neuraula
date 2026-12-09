@@ -3,20 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NeurAula — Visual Neural Network Studio</title>
+  <title>NeurAula — Neural Architecture Studio</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-dot"></span>
+      <span class="brand-mark">N</span>
       <h1>NeurAula</h1>
-      <span class="brand-sub">Visual Neural Studio</span>
+      <span class="brand-sub">Neural Architecture Studio</span>
     </div>
 
     <div class="toolbar-group">
       <label class="preset-label" for="preset-select">Preset</label>
       <select id="preset-select" title="Load a starter neural network graph"></select>
+      <label class="preset-label" for="global-seed">Seed</label>
+      <select id="global-seed" title="Global random seed (deterministic or nondeterministic)">
+        <option value="random">Random (Nondeterministic)</option>
+        <option value="42" selected>Seed 42</option>
+        <option value="0">Seed 0</option>
+        <option value="1">Seed 1</option>
+        <option value="7">Seed 7</option>
+        <option value="123">Seed 123</option>
+        <option value="2026">Seed 2026</option>
+      </select>
       <button id="btn-clear" class="btn btn-ghost" title="Clear canvas">Clear</button>
     </div>
 
@@ -34,36 +44,33 @@
       <button id="btn-step" class="btn btn-secondary" disabled>Step</button>
       <button id="btn-play" class="btn btn-accent" disabled>Train</button>
       <button id="btn-reset" class="btn btn-ghost" disabled>Reset</button>
-      <button id="btn-theme" class="btn btn-ghost" title="Invert between Dark and Light theme">☀ Light</button>
+      <button id="btn-theme" class="btn btn-ghost" title="Invert between Dark and Light theme">Light Theme</button>
       <div id="status-badge" class="status-badge">Ready</div>
     </div>
   </header>
 
   <main class="workspace">
-    <!-- Left Palette, Node Inspector & Editable Dataset Table -->
+    <!-- Left Palette, Inspector & Editable Dataset Table -->
     <aside class="palette">
-      <div class="panel-header">Building Blocks</div>
-      <p class="palette-hint">Every network uses ordinary Neurons &amp; Bags combined with reusable algorithmic elements.</p>
+      <div class="panel-header">Elements</div>
+      <p class="palette-hint">Compose networks from Neuron Bags and reusable algorithmic elements.</p>
 
       <div class="palette-section">
-        <div class="section-label">Neurons (Structural)</div>
-        <button class="palette-item" data-add-node="neuron_single">
-          <span class="pill pill-mlp">○</span> Neuron (1)
-        </button>
-        <button class="palette-item" data-add-node="neuron_bag">
-          <span class="pill pill-mlp">⑥</span> Neuron Bag (N)
+        <div class="section-label">Structural</div>
+        <button class="palette-item" data-add-node="neuron_bag" title="Add an ordinary bag of N neurons (set N = 1 for a single neuron)">
+          <span class="pill pill-mlp">N</span> Neuron Bag
         </button>
       </div>
 
       <div class="palette-section">
         <div class="section-label">Algorithmic Elements</div>
-        <button class="palette-item" data-add-node="pattern_matcher" title="Distance / similarity matching &amp; Winner-Take-All (SOM, WTA, LVQ, RBF)">
+        <button class="palette-item" data-add-node="pattern_matcher" title="Similarity / distance matching &amp; Winner-Take-All (SOM, WTA, LVQ, RBF)">
           <span class="pill pill-som">⌖</span> Pattern Matcher
         </button>
-        <button class="palette-item" data-add-node="neighborhood" title="Topological lateral coupling across neurons in a bag (SOM, Neural Fields)">
+        <button class="palette-item" data-add-node="neighborhood" title="Topological lateral coupling (connects via top or bottom edge of a Bag)">
           <span class="pill pill-som">◎</span> Neighborhood
         </button>
-        <button class="palette-item" data-add-node="hebbian_rule" title="Correlational synaptic plasticity ΔW ∝ x·yᵀ (Hopfield, BAM, PCA)">
+        <button class="palette-item" data-add-node="hebbian_rule" title="Correlational synaptic plasticity ΔW ∝ x·yᵀ (connects via top or bottom edge)">
           <span class="pill pill-hop">⇄</span> Hebbian Rule
         </button>
         <button class="palette-item" data-add-node="backprop_rule" title="Supervised target error &amp; gradient backpropagation (MLP, Adaline)">
@@ -83,7 +90,7 @@
         <span id="selection-count-tag" class="kind-tag hidden">0 sel</span>
       </div>
       <div id="inspector" class="inspector">
-        <p class="muted">Select a block or drag around multiple bags to inspect and edit.</p>
+        <p class="muted">Select an element or drag around multiple bags to inspect and edit.</p>
       </div>
 
       <div class="panel-header section-divider">
@@ -126,7 +133,7 @@
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" />
                 </marker>
                 <marker id="arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa" />
                 </marker>
               </defs>
             </svg>
@@ -135,14 +142,14 @@
       </div>
 
       <div class="canvas-footer">
-        <span>Drag empty space to lasso-select bags (any shape) · Drag ● tip handle or occupied input port to move connection · Graph auto-saves on every edit</span>
+        <span>Drag empty area to lasso-select · Drag ● tip handle or occupied port to rewire · Control rules enter top/bottom edge · Auto-saves on every change</span>
       </div>
     </section>
 
     <!-- Right Live Visualization Lab -->
     <aside class="viz-pane">
       <div class="panel-header">
-        <span>Live Visualization</span>
+        <span>Observation &amp; Metrics</span>
         <span id="viz-kind-tag" class="kind-tag">—</span>
       </div>
 
@@ -150,13 +157,13 @@
 
       <div id="viz-content" class="viz-content">
         <div class="empty-viz">
-          Click <strong>Build Graph</strong> to compile the node graph and launch live visualizations.
+          Click <strong>Build Graph</strong> to compile the architecture and observe live state.
         </div>
       </div>
     </aside>
   </main>
 
-  <!-- Clean Modal ONLY for Loading Saved Projects (Zero Cloud Console Bureaucracy) -->
+  <!-- Clean Modal for Loading Saved Projects -->
   <div id="drive-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">

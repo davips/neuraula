@@ -50,6 +50,8 @@ class HopfieldNetwork(NeuralNetwork):
         self.step_count: int = 0
         self.last_updated_index: int | None = None
         self.converged: bool = False
+        self.stop_reason: str | None = None
+        self._recent_states: list[bytes] = []
         self._sync_state_to_neurons()
 
     def _sync_weights_to_synapses(self) -> None:
@@ -104,6 +106,8 @@ class HopfieldNetwork(NeuralNetwork):
         self.step_count = 0
         self.last_updated_index = None
         self.converged = False
+        self.stop_reason = None
+        self._recent_states = [self.state.tobytes()]
         self.energy_history = [self.energy(self.state)]
         self._sync_state_to_neurons()
 
@@ -145,6 +149,12 @@ class HopfieldNetwork(NeuralNetwork):
         e = self.energy(self.state)
         self.energy_history.append(e)
         self.converged = self._is_fixed_point()
+        if self.converged:
+            self.stop_reason = "Fixed point"
+        elif not changed and len(self.energy_history) >= 6:
+            if max(self.energy_history[-5:]) - min(self.energy_history[-5:]) < 1e-9:
+                self.converged = True
+                self.stop_reason = "Energy plateau (stuck)"
         return idx, changed, e
 
     def step_sync(self) -> tuple[bool, float]:
@@ -158,7 +168,14 @@ class HopfieldNetwork(NeuralNetwork):
         self.last_updated_index = None
         e = self.energy(self.state)
         self.energy_history.append(e)
-        self.converged = not changed or self._is_fixed_point()
+        sig = self.state.tobytes()
+        in_cycle = changed and sig in self._recent_states[-4:]
+        self._recent_states.append(sig)
+        if len(self._recent_states) > 8:
+            self._recent_states = self._recent_states[-8:]
+        self.converged = (not changed) or in_cycle or self._is_fixed_point()
+        if self.converged:
+            self.stop_reason = "Limit cycle (stuck)" if in_cycle else "Fixed point"
         return changed, e
 
     def recall(
@@ -233,6 +250,7 @@ class HopfieldNetwork(NeuralNetwork):
             "step_count": self.step_count,
             "last_updated_index": self.last_updated_index,
             "converged": self.converged,
+            "stop_reason": self.stop_reason,
             "best_match_index": match_idx,
             "best_match_name": match_name,
             "best_match_overlap": match_ov,

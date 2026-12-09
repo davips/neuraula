@@ -50,6 +50,7 @@ class GraphSpec(BaseModel):
     """Complete visual node-graph definition submitted from the UI or Python."""
 
     name: str = "Untitled Network"
+    global_seed: int | None = 42  # None -> nondeterministic (fresh random seed each run)
     nodes: list[NodeSpec]
     edges: list[EdgeSpec]
 

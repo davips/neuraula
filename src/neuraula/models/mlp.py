@@ -98,6 +98,8 @@ class MLP(NeuralNetwork):
         self.epoch: int = 0
         self.loss_history: list[float] = []
         self.accuracy: float = 0.0
+        self.converged: bool = False
+        self.stop_reason: str | None = None
         self._last_activations: list[np.ndarray] = []
         self._last_zs: list[np.ndarray] = []
 
@@ -139,6 +141,8 @@ class MLP(NeuralNetwork):
         self.epoch = 0
         self.loss_history = []
         self.accuracy = 0.0
+        self.converged = False
+        self.stop_reason = None
         self._last_activations = [np.zeros((1, s), dtype=np.float64) for s in self.layer_sizes]
         self._last_zs = []
         self._sync_buffers_to_neurons()
@@ -229,11 +233,34 @@ class MLP(NeuralNetwork):
             self.accuracy = acc
             self.forward(X_arr[:1])
             self._sync_buffers_to_neurons()
+            self._check_stuck()
             return losses
 
         losses = [self._train_epoch_numpy(X_arr, y_arr) for _ in range(n_epochs)]
         self._sync_buffers_to_neurons()
+        self._check_stuck()
         return losses
+
+    def _check_stuck(self) -> None:
+        """Detect target convergence, NaN divergence, or loss plateau (stuck training)."""
+        if not self.loss_history:
+            return
+        last = self.loss_history[-1]
+        if not np.isfinite(last):
+            self.converged = True
+            self.stop_reason = "Diverged (non-finite loss)"
+            return
+        if last <= 1e-6:
+            self.converged = True
+            self.stop_reason = "Target loss reached"
+            return
+        if len(self.loss_history) >= 60:
+            window = self.loss_history[-50:]
+            span = max(window) - min(window)
+            delta = abs(window[0] - window[-1])
+            if span < 1e-5 and delta < 1e-6:
+                self.converged = True
+                self.stop_reason = "Loss plateau (stuck)"
 
     def decision_boundary(
         self,
@@ -285,6 +312,8 @@ class MLP(NeuralNetwork):
             "epoch": self.epoch,
             "loss": self.loss_history[-1] if self.loss_history else None,
             "accuracy": round(self.accuracy, 4),
+            "converged": self.converged,
+            "stop_reason": self.stop_reason,
             "loss_history": [float(f"{v:.6g}") for v in self.loss_history[-300:]],
             "weights": [np.round(w, 4).tolist() for w in self.weights],
             "biases": [np.round(b[0], 4).tolist() for b in self.biases],

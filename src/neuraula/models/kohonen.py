@@ -72,6 +72,8 @@ class KohonenSOM(NeuralNetwork):
         self.last_bmu: tuple[int, int] | None = None
         self.current_lr: float = self.initial_lr
         self.current_sigma: float = self.initial_sigma
+        self.converged: bool = False
+        self.stop_reason: str | None = None
         self._rng = np.random.default_rng(self.seed)
 
         self.reset(seed=self.seed)
@@ -99,6 +101,8 @@ class KohonenSOM(NeuralNetwork):
         self.last_bmu = None
         self.current_lr = self.initial_lr
         self.current_sigma = self.initial_sigma
+        self.converged = False
+        self.stop_reason = None
         self._sync_buffers_to_neurons()
 
     def init_from_data(self, X: np.ndarray) -> None:
@@ -114,6 +118,8 @@ class KohonenSOM(NeuralNetwork):
         self.last_bmu = None
         self.current_lr = self.initial_lr
         self.current_sigma = self.initial_sigma
+        self.converged = False
+        self.stop_reason = None
         self._sync_buffers_to_neurons()
 
     def find_bmu(self, x: np.ndarray) -> tuple[int, int]:
@@ -186,6 +192,7 @@ class KohonenSOM(NeuralNetwork):
             self.current_lr = final_lr
             self.current_sigma = final_sigma
             self._sync_buffers_to_neurons()
+            self._check_stuck()
             return qes
 
         qes = []
@@ -198,7 +205,22 @@ class KohonenSOM(NeuralNetwork):
             self.qe_history.append(qe)
             qes.append(qe)
         self._sync_buffers_to_neurons()
+        self._check_stuck()
         return qes
+
+    def _check_stuck(self) -> None:
+        """Detect quantization error plateau (stuck/converged map)."""
+        if len(self.qe_history) < 12:
+            return
+        last = self.qe_history[-1]
+        if not np.isfinite(last):
+            self.converged = True
+            self.stop_reason = "Diverged (non-finite QE)"
+            return
+        window = self.qe_history[-10:]
+        if max(window) - min(window) < 1e-4:
+            self.converged = True
+            self.stop_reason = "QE plateau (stuck)"
 
     def u_matrix(self) -> np.ndarray:
         """Compute normalized Unified Distance Matrix (mean distance to 4-neighbors)."""
@@ -231,6 +253,8 @@ class KohonenSOM(NeuralNetwork):
             "learning_rate": round(self.current_lr, 4),
             "sigma": round(self.current_sigma, 4),
             "quantization_error": round(self.qe_history[-1], 5) if self.qe_history else None,
+            "converged": self.converged,
+            "stop_reason": self.stop_reason,
             "qe_history": [float(f"{v:.6g}") for v in self.qe_history[-300:]],
             "weights": np.round(self.weights, 4).tolist(),
             "u_matrix": np.round(self.u_matrix(), 4).tolist(),

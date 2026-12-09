@@ -28,13 +28,8 @@ const state = {
   autoSaveTimer: null,
 };
 
-// Palette templates: uniform Neuron (1) & Neuron Bag (N) + reusable algorithmic operators
+// Palette templates: single unified Neuron Bag + reusable algorithmic operators
 const PALETTE_TEMPLATES = {
-  neuron_single: {
-    type: "neuron",
-    label: "Neuron",
-    params: { units: 1, activation: "tanh" },
-  },
   neuron_bag: {
     type: "neuron",
     label: "Bag",
@@ -85,6 +80,7 @@ const NODE_IO = {
 
 // DOM references
 const presetSelect = document.getElementById("preset-select");
+const globalSeedSelect = document.getElementById("global-seed");
 const projectNameInput = document.getElementById("project-name");
 const btnClear = document.getElementById("btn-clear");
 const btnSaveWeights = document.getElementById("btn-save-weights");
@@ -146,7 +142,7 @@ function applyTheme(theme) {
   state.theme = theme === "light" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", state.theme);
   localStorage.setItem("neuraula_theme", state.theme);
-  btnTheme.textContent = state.theme === "dark" ? "☀ Light" : "🌙 Dark";
+  btnTheme.textContent = state.theme === "dark" ? "Light Theme" : "Dark Theme";
   renderEdges();
   if (state.sessionData) {
     renderVisualization(state.sessionData);
@@ -226,6 +222,34 @@ function isOperatorType(type) {
     type === "hebbian_rule" ||
     type === "backprop_rule"
   );
+}
+
+// Non-data algorithmic control inputs enter/exit via top or bottom edge rather than left/right sides
+function isControlOperatorType(type) {
+  return type === "neighborhood" || type === "hebbian_rule";
+}
+
+function getSelectedGlobalSeed() {
+  const val = globalSeedSelect?.value;
+  if (!val || val === "random") return null;
+  const num = Number(val);
+  return Number.isNaN(num) ? null : num;
+}
+
+function syncGlobalSeedDropdown(seedVal) {
+  if (!globalSeedSelect) return;
+  if (seedVal === null || seedVal === undefined || seedVal === "random") {
+    globalSeedSelect.value = "random";
+  } else {
+    const s = String(seedVal);
+    if (!Array.from(globalSeedSelect.options).some((o) => o.value === s)) {
+      const opt = document.createElement("option");
+      opt.value = s;
+      opt.textContent = `Seed ${s}`;
+      globalSeedSelect.appendChild(opt);
+    }
+    globalSeedSelect.value = s;
+  }
 }
 
 function getNodeUnits(node) {
@@ -347,6 +371,52 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function renderDatasetCardPreview(node) {
+  const tbl = node.params?.custom_table || state.datasetTable;
+  const p = node.params || {};
+  const dsTitle =
+    node.type === "pattern_bank" || p.dataset === "hopfield_patterns"
+      ? `Patterns (${(p.patterns || ["T", "X", "O"]).join(",")})`
+      : p.dataset || "custom";
+
+  if (!tbl || !Array.isArray(tbl.columns) || !Array.isArray(tbl.rows) || tbl.rows.length === 0) {
+    return `<div class="node-ds-meta"><strong>${escapeHtml(dsTitle)}</strong><span>${p.n_samples ?? "—"} rows</span></div>`;
+  }
+
+  const maxCols = 4;
+  const maxRows = 3;
+  const totalCols = tbl.columns.length;
+  const totalRows = tbl.rows.length;
+  const shownCols = tbl.columns.slice(0, maxCols);
+  const hasMoreCols = totalCols > maxCols;
+  const shownRows = tbl.rows.slice(0, maxRows);
+  const hasMoreRows = totalRows > maxRows;
+
+  let tHtml = `<div class="node-ds-meta"><strong>${escapeHtml(dsTitle)}</strong><span>${totalRows}×${totalCols}</span></div>`;
+  tHtml += `<table class="node-ds-preview"><thead><tr>`;
+  for (const c of shownCols) {
+    tHtml += `<th>${escapeHtml(c)}</th>`;
+  }
+  if (hasMoreCols) tHtml += `<th>…</th>`;
+  tHtml += `</tr></thead><tbody>`;
+
+  for (const row of shownRows) {
+    tHtml += `<tr>`;
+    for (let ci = 0; ci < shownCols.length; ci++) {
+      const v = row[ci];
+      const txt = typeof v === "number" ? (Number.isInteger(v) ? String(v) : v.toFixed(2)) : String(v ?? "");
+      tHtml += `<td>${escapeHtml(txt)}</td>`;
+    }
+    if (hasMoreCols) tHtml += `<td>…</td>`;
+    tHtml += `</tr>`;
+  }
+  tHtml += `</tbody></table>`;
+  if (hasMoreRows) {
+    tHtml += `<div class="node-ds-more">… +${totalRows - maxRows} more rows</div>`;
+  }
+  return tHtml;
+}
+
 function renderGraph() {
   nodeLayer.innerHTML = "";
 
@@ -362,10 +432,10 @@ function renderGraph() {
     );
 
     if (isNeuralType(node.type)) {
-      // Uniform Neuron (1) & Ordinary Neuron Bag (N) — zero distinction between MLP, SOM, Hopfield!
+      // Single unified Bag object: size 1 = 1.5x elongated circle with 26px inner sphere; size N = 3x elongated circle with count
       const count = getNodeUnits(node);
-      const isBag = count > 1;
-      el.className = `graph-node node-circle ${isBag ? "node-bag" : "node-single"}${
+      const isBagMulti = count > 1;
+      el.className = `graph-node node-circle ${isBagMulti ? "node-bag" : "node-single"}${
         isSelected ? " selected" : ""
       }`;
 
@@ -374,21 +444,27 @@ function renderGraph() {
       const actLabel = node.params?.activation || "tanh";
       const r = node.params?.rows;
       const c = node.params?.cols;
-      const shapeCaption = isBag && r && c && r * c === count ? `${r}×${c} · ${actLabel}` : actLabel;
+      const shapeOnly = isBagMulti && r && c && r * c === count ? `${r}×${c}` : "";
 
-      const innerHtml = isBag
+      // Non-redundant activation display: inside for N > 1 bags; outside only for N == 1 (which shows the inner sphere)
+      const innerHtml = isBagMulti
         ? `<div class="circle-count">${count}</div><div class="circle-act">${escapeHtml(actLabel)}</div>`
         : `<div class="circle-core" style="${coreStyle}"></div>`;
 
+      const bottomText = isBagMulti ? shapeOnly : actLabel;
+      const bottomCaptionHtml = bottomText
+        ? `<span class="circle-bottom-caption">${escapeHtml(bottomText)}</span>`
+        : "";
+
       el.innerHTML = `
-        <button class="soma-delete" title="Delete block">&times;</button>
-        <div class="circle-top-caption">${escapeHtml(node.label || (isBag ? `Bag (${count})` : "Neuron"))}</div>
+        <button class="soma-delete" title="Delete bag">&times;</button>
+        <div class="circle-top-caption">${escapeHtml(node.label || `Bag (${count})`)}</div>
         ${innerHtml}
         <div class="circle-bottom-controls">
-          <span class="circle-bottom-caption">${escapeHtml(shapeCaption)}</span>
+          ${bottomCaptionHtml}
           <div class="layer-stepper">
-            <button class="mini-btn" data-step-units="-1" title="Decrease neurons">−</button>
-            <button class="mini-btn" data-step-units="1" title="Increase neurons">+</button>
+            <button class="mini-btn" data-step-units="-1" title="Decrease bag size">−</button>
+            <button class="mini-btn" data-step-units="1" title="Increase bag size">+</button>
           </div>
         </div>
       `;
@@ -403,20 +479,9 @@ function renderGraph() {
         </div>
       `;
     } else {
-      el.className = "graph-node node-card" + (isSelected ? " selected" : "");
-      const p = node.params || {};
-      let body = "Live plots &amp; metrics";
-      if (node.type === "dataset" || node.type === "pattern_bank") {
-        const rCount =
-          p.custom_table?.rows?.length ?? state.datasetTable?.rows?.length ?? p.n_samples ?? "—";
-        const cCount =
-          p.custom_table?.columns?.length ?? state.datasetTable?.columns?.length ?? "—";
-        const dsTitle =
-          node.type === "pattern_bank" || p.dataset === "hopfield_patterns"
-            ? `patterns (${(p.patterns || ["T", "X", "O"]).join(",")})`
-            : p.dataset || "custom";
-        body = `<strong>${escapeHtml(dsTitle)}</strong> · ${rCount}×${cCount}`;
-      }
+      const isDs = node.type === "dataset" || node.type === "pattern_bank";
+      el.className = `graph-node node-card${isDs ? " node-dataset" : ""}${isSelected ? " selected" : ""}`;
+      const body = isDs ? renderDatasetCardPreview(node) : "Live plots &amp; metrics";
 
       el.innerHTML = `
         <div class="node-header type-${node.type}">
@@ -431,54 +496,73 @@ function renderGraph() {
     el.style.top = `${node.y}px`;
     el.dataset.nodeId = node.id;
 
-    if (io.hasIn) {
-      const pIn = document.createElement("div");
-      const hasInc = incomingEdges.length > 0;
-      pIn.className = "port port-in" + (hasInc ? " occupied" : "");
-      pIn.title = hasInc
-        ? "Input port — drag to move incoming connection tip to another block"
-        : "Input port — drop connection here";
-      pIn.addEventListener("mousedown", (ev) => {
-        ev.stopPropagation();
-        ev.preventDefault();
-        if (hasInc) {
-          const chosen =
-            incomingEdges.find((e) => e.id === state.selectedEdgeId) ||
-            incomingEdges[incomingEdges.length - 1];
-          startWiring({
-            mode: "rewire-target",
-            anchorNodeId: chosen.source,
-            edgeId: chosen.id,
-          });
-        }
-      });
-      el.appendChild(pIn);
-    }
-
-    if (io.hasOut) {
-      const pOut = document.createElement("div");
+    // Non-data control elements (Neighborhood, Hebbian Rule) connect from top/bottom edges instead of sides
+    if (isControlOperatorType(node.type)) {
       const hasOut = outgoingEdges.length > 0;
-      pOut.className = "port port-out" + (hasOut ? " occupied" : "");
-      pOut.title = hasOut
-        ? "Output port — drag to connect (or drop back onto this bag for recurrent feedback; Shift+drag to move source)"
-        : "Output port — drag to connect";
-      pOut.addEventListener("mousedown", (ev) => {
-        ev.stopPropagation();
-        ev.preventDefault();
-        if (ev.shiftKey && hasOut) {
-          const chosen =
-            outgoingEdges.find((e) => e.id === state.selectedEdgeId) ||
-            outgoingEdges[outgoingEdges.length - 1];
-          startWiring({
-            mode: "rewire-source",
-            anchorNodeId: chosen.target,
-            edgeId: chosen.id,
-          });
-        } else {
+      for (const side of ["top", "bottom"]) {
+        const pCtrl = document.createElement("div");
+        pCtrl.className = `port port-${side}` + (hasOut ? " occupied" : "");
+        pCtrl.title = "Control output — drag to a Neuron Bag's top or bottom edge";
+        pCtrl.addEventListener("mousedown", (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
           startWiring({ mode: "new", anchorNodeId: node.id });
-        }
-      });
-      el.appendChild(pOut);
+        });
+        el.appendChild(pCtrl);
+      }
+    } else {
+      if (io.hasIn) {
+        const dataInc = incomingEdges.filter((e) => {
+          const s = state.graph.nodes.find((n) => n.id === e.source);
+          return !s || !isControlOperatorType(s.type);
+        });
+        const pIn = document.createElement("div");
+        const hasInc = dataInc.length > 0;
+        pIn.className = "port port-in" + (hasInc ? " occupied" : "");
+        pIn.title = hasInc
+          ? "Input port — drag to move incoming connection tip to another block"
+          : "Input port — drop connection here";
+        pIn.addEventListener("mousedown", (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+          if (hasInc) {
+            const chosen =
+              dataInc.find((e) => e.id === state.selectedEdgeId) || dataInc[dataInc.length - 1];
+            startWiring({
+              mode: "rewire-target",
+              anchorNodeId: chosen.source,
+              edgeId: chosen.id,
+            });
+          }
+        });
+        el.appendChild(pIn);
+      }
+
+      if (io.hasOut) {
+        const pOut = document.createElement("div");
+        const hasOut = outgoingEdges.length > 0;
+        pOut.className = "port port-out" + (hasOut ? " occupied" : "");
+        pOut.title = hasOut
+          ? "Output port — drag to connect (or drop back onto this bag for recurrent feedback; Shift+drag to move source)"
+          : "Output port — drag to connect";
+        pOut.addEventListener("mousedown", (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+          if (ev.shiftKey && hasOut) {
+            const chosen =
+              outgoingEdges.find((e) => e.id === state.selectedEdgeId) ||
+              outgoingEdges[outgoingEdges.length - 1];
+            startWiring({
+              mode: "rewire-source",
+              anchorNodeId: chosen.target,
+              edgeId: chosen.id,
+            });
+          } else {
+            startWiring({ mode: "new", anchorNodeId: node.id });
+          }
+        });
+        el.appendChild(pOut);
+      }
     }
 
     const delBtn = el.querySelector(".node-delete, .soma-delete");
@@ -537,11 +621,12 @@ function renderGraph() {
 
 function getNodeBounds(nodeId) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
-  if (!node) return { x: 0, y: 0, w: 50, h: 50 };
+  if (!node) return { x: 0, y: 0, w: 50, h: 75 };
   const el = nodeLayer.querySelector(`[data-node-id="${nodeId}"]`);
   const isNeural = isNeuralType(node.type);
-  const w = el ? el.offsetWidth : isNeural ? 50 : 154;
-  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 150 : 50) : 52;
+  const isDs = node.type === "dataset" || node.type === "pattern_bank";
+  const w = el ? el.offsetWidth : isNeural ? 50 : isDs ? 244 : 154;
+  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 150 : 75) : isDs ? 120 : 52;
   return { x: node.x, y: node.y, w, h };
 }
 
@@ -559,10 +644,37 @@ function getDatasetFeatureCount(node) {
 
 function getPortPosition(nodeId, kind) {
   const b = getNodeBounds(nodeId);
+  if (kind === "top") return { x: b.x + b.w / 2, y: b.y };
+  if (kind === "bottom") return { x: b.x + b.w / 2, y: b.y + b.h };
   return {
     x: kind === "out" ? b.x + b.w : b.x,
     y: b.y + b.h / 2,
   };
+}
+
+function getControlEdgeEndpoints(srcNode, dstNode) {
+  const sb = getNodeBounds(srcNode.id);
+  const db = getNodeBounds(dstNode.id);
+  const srcCy = sb.y + sb.h / 2;
+  const dstCy = db.y + db.h / 2;
+  if (srcCy >= dstCy) {
+    // Control block is below target bag -> leave top edge, enter target bag's bottom edge
+    return {
+      p1: { x: sb.x + sb.w / 2, y: sb.y },
+      p2: { x: db.x + db.w / 2, y: db.y + db.h },
+    };
+  }
+  // Control block is above target bag -> leave bottom edge, enter target bag's top edge
+  return {
+    p1: { x: sb.x + sb.w / 2, y: sb.y + sb.h },
+    p2: { x: db.x + db.w / 2, y: db.y },
+  };
+}
+
+function verticalBezierPath(x1, y1, x2, y2) {
+  const dy = Math.max(36, Math.abs(y2 - y1) * 0.5);
+  const dir = y2 >= y1 ? 1 : -1;
+  return `M ${x1} ${y1} C ${x1} ${y1 + dir * dy}, ${x2} ${y2 - dir * dy}, ${x2} ${y2}`;
 }
 
 function getNeuronAnchors(nodeId, side) {
@@ -668,11 +780,20 @@ function renderEdges() {
     const srcIsNeural = isNeuralType(srcNode.type);
     const dstIsNeural = isNeuralType(dstNode.type);
     const srcIsDataset = srcNode.type === "dataset" || srcNode.type === "pattern_bank";
+    const isControlEdge = isControlOperatorType(srcNode.type) || isControlOperatorType(dstNode.type);
     const involvesPatternMatcher =
       srcNode.type === "pattern_matcher" || dstNode.type === "pattern_matcher";
 
-    const p1Center = getPortPosition(edge.source, "out");
-    const p2Center = getPortPosition(edge.target, "in");
+    let p1Center;
+    let p2Center;
+    if (isControlEdge) {
+      const ep = getControlEdgeEndpoints(srcNode, dstNode);
+      p1Center = ep.p1;
+      p2Center = ep.p2;
+    } else {
+      p1Center = getPortPosition(edge.source, "out");
+      p2Center = getPortPosition(edge.target, "in");
+    }
     const midX = (p1Center.x + p2Center.x) / 2;
     const midY = (p1Center.y + p2Center.y) / 2;
 
@@ -840,23 +961,27 @@ function renderEdges() {
       });
       g.appendChild(badge);
     } else {
-      let opColor = state.theme === "light" ? "#0d9488" : "#2dd4bf";
-      if (srcNode.type === "neighborhood" || dstNode.type === "neighborhood") opColor = "#eab308";
-      else if (srcNode.type === "hebbian_rule" || dstNode.type === "hebbian_rule") opColor = "#ec4899";
-      else if (srcNode.type === "backprop_rule" || dstNode.type === "backprop_rule") opColor = "#38bdf8";
+      let opColor = state.theme === "light" ? "#234e52" : "#81e6d9";
+      if (srcNode.type === "neighborhood" || dstNode.type === "neighborhood") opColor = "#d69e2e";
+      else if (srcNode.type === "hebbian_rule" || dstNode.type === "hebbian_rule") opColor = "#d56c92";
+      else if (srcNode.type === "backprop_rule" || dstNode.type === "backprop_rule") opColor = "#63a4e8";
+
+      const pathD = isControlEdge
+        ? verticalBezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y)
+        : bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y);
 
       const strand = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      strand.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
+      strand.setAttribute("d", pathD);
       strand.setAttribute("class", "edge-strand");
       strand.setAttribute("stroke", opColor);
       strand.setAttribute("stroke-opacity", "0.92");
-      strand.setAttribute("stroke-width", "2.3");
+      strand.setAttribute("stroke-width", "2.2");
       strand.setAttribute("stroke-dasharray", "6 4");
       strand.setAttribute("marker-end", "url(#arrow)");
       g.appendChild(strand);
 
       const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      hit.setAttribute("d", bezierPath(p1Center.x, p1Center.y, p2Center.x, p2Center.y));
+      hit.setAttribute("d", pathD);
       hit.setAttribute("class", "edge-hit");
       hit.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -1079,7 +1204,9 @@ function startWiring(wiringSpec) {
   state.wiring = { ...wiringSpec, hoveredNodeId: null };
   const anchorSide = wiringSpec.mode === "rewire-source" ? "in" : "out";
   const targetSide = wiringSpec.mode === "rewire-source" ? "out" : "in";
-  const pAnchor = getPortPosition(wiringSpec.anchorNodeId, anchorSide);
+  const anchorNode = state.graph.nodes.find((n) => n.id === wiringSpec.anchorNodeId);
+  const anchorIsCtrl = anchorNode && isControlOperatorType(anchorNode.type);
+  const pAnchor = getPortPosition(wiringSpec.anchorNodeId, anchorIsCtrl ? "top" : anchorSide);
 
   const draft = document.createElementNS("http://www.w3.org/2000/svg", "path");
   draft.setAttribute("class", "edge-draft");
@@ -1093,6 +1220,23 @@ function startWiring(wiringSpec) {
     const snapNodeId = findSnapTargetNode(pt.x, pt.y, state.wiring);
     state.wiring.hoveredNodeId = snapNodeId;
     setDropHighlight(snapNodeId, targetSide);
+
+    const snapNode = snapNodeId ? state.graph.nodes.find((n) => n.id === snapNodeId) : null;
+    const isCtrlDraft = anchorIsCtrl || (snapNode && isControlOperatorType(snapNode.type));
+    if (isCtrlDraft && anchorNode) {
+      const sb = getNodeBounds(anchorNode.id);
+      const tgtPt = snapNode
+        ? getControlEdgeEndpoints(
+            wiringSpec.mode === "rewire-source" ? snapNode : anchorNode,
+            wiringSpec.mode === "rewire-source" ? anchorNode : snapNode
+          )
+        : {
+            p1: { x: sb.x + sb.w / 2, y: pt.y <= sb.y + sb.h / 2 ? sb.y : sb.y + sb.h },
+            p2: pt,
+          };
+      draft.setAttribute("d", verticalBezierPath(tgtPt.p1.x, tgtPt.p1.y, tgtPt.p2.x, tgtPt.p2.y));
+      return;
+    }
 
     const endPt = snapNodeId ? getPortPosition(snapNodeId, targetSide) : pt;
     if (wiringSpec.mode === "rewire-source") {
@@ -1729,6 +1873,7 @@ async function buildGraph() {
   try {
     setStatus("Compiling...");
     state.graph.name = projectNameInput.value.trim() || state.graph.name || "Untitled Network";
+    state.graph.global_seed = getSelectedGlobalSeed();
     const data = await api("/api/session/build", "POST", state.graph);
     state.sessionId = data.session_id;
     state.sessionData = data;
@@ -1785,8 +1930,10 @@ async function togglePlay() {
   const loop = async () => {
     if (!state.isPlaying) return;
     await stepOnce();
-    if (state.sessionData?.kind === "hopfield" && state.sessionData.model.converged) {
+    const m = state.sessionData?.model;
+    if (m && m.converged) {
       stopPlayback();
+      setStatus(`Stopped · ${m.stop_reason || "Converged"}`, "ok");
       return;
     }
     if (state.isPlaying) {
@@ -1898,7 +2045,7 @@ function drawLineChart(canvas, values, color = "#38bdf8", scientific = false) {
 
   if (!values || values.length < 2) {
     ctx.fillStyle = tc.axisText;
-    ctx.font = "600 11.5px Inter, sans-serif";
+    ctx.font = "italic 600 12px Georgia, serif";
     ctx.fillText("Train or step to record curve...", 14, h / 2);
     return;
   }
@@ -1922,7 +2069,7 @@ function drawLineChart(canvas, values, color = "#38bdf8", scientific = false) {
   const plotW = w - leftPad - rightPad;
   const plotH = h - topPad - botPad;
 
-  ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.font = "700 10px Georgia, serif";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   for (let i = 0; i <= 2; i++) {
@@ -1942,7 +2089,7 @@ function drawLineChart(canvas, values, color = "#38bdf8", scientific = false) {
   }
 
   ctx.fillStyle = tc.axisText;
-  ctx.font = "700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.font = "700 10px Georgia, serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "bottom";
   ctx.fillText(`#${i0 + 1}`, leftPad, h - 2);
@@ -2386,6 +2533,7 @@ function currentUiConfig() {
 function buildConfigPayload() {
   const name = projectNameInput.value.trim() || state.graph.name || "Untitled Network";
   state.graph.name = name;
+  state.graph.global_seed = getSelectedGlobalSeed();
   return {
     schema_version: SCHEMA_VERSION,
     saved_at: new Date().toISOString(),
@@ -2562,6 +2710,9 @@ async function restoreProjectPayload(payload) {
   state.graph = JSON.parse(JSON.stringify(payload.graph));
   projectNameInput.value = payload.name || state.graph.name || "Restored Network";
   state.graph.name = projectNameInput.value;
+  if ("global_seed" in state.graph) {
+    syncGlobalSeedDropdown(state.graph.global_seed);
+  }
 
   if (payload.ui_config) {
     if (payload.ui_config.theme) applyTheme(payload.ui_config.theme);
@@ -2771,6 +2922,11 @@ async function init() {
 
   projectNameInput.addEventListener("input", () => {
     state.graph.name = projectNameInput.value.trim() || "Untitled Network";
+    markGraphChanged();
+  });
+
+  globalSeedSelect.addEventListener("change", () => {
+    state.graph.global_seed = getSelectedGlobalSeed();
     markGraphChanged();
   });
 

@@ -168,6 +168,35 @@ def test_dataset_connects_directly_to_hidden_bag_or_single_perceptron() -> None:
     assert p_st["model"]["layer_sizes"] == [2, 1]
 
 
+def test_global_seed_deterministic_vs_nondeterministic_and_stuck_detection() -> None:
+    base_nodes = [
+        NodeSpec(id="ds", type="dataset", params={"dataset": "xor_table", "n_samples": 4}),
+        NodeSpec(id="h1", type="neuron", params={"units": 4, "activation": "tanh"}),
+        NodeSpec(id="out1", type="neuron", params={"units": 1, "activation": "sigmoid"}),
+        NodeSpec(id="bp", type="backprop_rule", params={"learning_rate": 0.0, "momentum": 0.0}),
+    ]
+    base_edges = [
+        EdgeSpec(id="e1", source="ds", target="h1"),
+        EdgeSpec(id="e2", source="h1", target="out1"),
+        EdgeSpec(id="e3", source="out1", target="bp"),
+    ]
+
+    # Deterministic global_seed=7 produces identical initial weights
+    s1 = compile_graph(GraphSpec(name="Det1", global_seed=7, nodes=base_nodes, edges=base_edges))
+    s2 = compile_graph(GraphSpec(name="Det2", global_seed=7, nodes=base_nodes, edges=base_edges))
+    assert np.allclose(s1.model.weights[0], s2.model.weights[0])
+
+    # Nondeterministic global_seed=None produces different random weights across compiles
+    r1 = compile_graph(GraphSpec(name="Rand1", global_seed=None, nodes=base_nodes, edges=base_edges))
+    r2 = compile_graph(GraphSpec(name="Rand2", global_seed=None, nodes=base_nodes, edges=base_edges))
+    assert not np.allclose(r1.model.weights[0], r2.model.weights[0])
+
+    # Stuck detection: with lr=0.0, loss is completely flat -> MLP detects plateau and sets converged=True
+    st = s1.train(epochs=70)
+    assert st["model"]["converged"] is True
+    assert st["model"]["stop_reason"] is not None
+
+
 def test_cycle_detection_raises_compilation_error() -> None:
     spec = GraphSpec(
         name="Cyclic",
