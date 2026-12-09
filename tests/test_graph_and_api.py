@@ -134,6 +134,40 @@ def test_individual_neuron_graph_compiles_and_trains() -> None:
     assert state["model"]["epoch"] == 20
 
 
+def test_dataset_connects_directly_to_hidden_bag_or_single_perceptron() -> None:
+    # Dataset (2 features) -> Bag(6) -> Output(1) compiles to [2, 6, 1] without requiring a 2-unit input bag
+    mlp_spec = GraphSpec(
+        name="Direct Dataset to Hidden Bag",
+        nodes=[
+            NodeSpec(id="ds", type="dataset", params={"dataset": "xor", "n_samples": 60}),
+            NodeSpec(id="h1", type="neuron", params={"units": 6, "activation": "tanh"}),
+            NodeSpec(id="out1", type="neuron", params={"units": 1, "activation": "sigmoid"}),
+        ],
+        edges=[
+            EdgeSpec(id="e1", source="ds", target="h1"),
+            EdgeSpec(id="e2", source="h1", target="out1"),
+        ],
+    )
+    sess = compile_graph(mlp_spec)
+    assert sess.kind == "mlp"
+    st = sess.train(epochs=15)
+    assert st["model"]["layer_sizes"] == [2, 6, 1]
+
+    # Single-layer Perceptron: Dataset (2 features) -> Neuron(1) compiles to [2, 1]
+    perc_spec = GraphSpec(
+        name="Single Layer Perceptron",
+        nodes=[
+            NodeSpec(id="ds", type="dataset", params={"dataset": "linear", "n_samples": 40}),
+            NodeSpec(id="out1", type="neuron", params={"units": 1, "activation": "sigmoid"}),
+        ],
+        edges=[EdgeSpec(id="e1", source="ds", target="out1")],
+    )
+    p_sess = compile_graph(perc_spec)
+    assert p_sess.kind == "mlp"
+    p_st = p_sess.train(epochs=15)
+    assert p_st["model"]["layer_sizes"] == [2, 1]
+
+
 def test_cycle_detection_raises_compilation_error() -> None:
     spec = GraphSpec(
         name="Cyclic",

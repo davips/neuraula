@@ -537,12 +537,24 @@ function renderGraph() {
 
 function getNodeBounds(nodeId) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
-  if (!node) return { x: 0, y: 0, w: 40, h: 40 };
+  if (!node) return { x: 0, y: 0, w: 50, h: 50 };
   const el = nodeLayer.querySelector(`[data-node-id="${nodeId}"]`);
   const isNeural = isNeuralType(node.type);
-  const w = el ? el.offsetWidth : isNeural ? 40 : 124;
-  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 120 : 40) : 42;
+  const w = el ? el.offsetWidth : isNeural ? 50 : 154;
+  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 150 : 50) : 52;
   return { x: node.x, y: node.y, w, h };
+}
+
+function getDatasetFeatureCount(node) {
+  if (!node) return 2;
+  const tbl = node.params?.custom_table || state.datasetTable;
+  if (tbl && Array.isArray(tbl.columns) && tbl.columns.length > 0) {
+    return Math.max(1, tbl.has_target ? tbl.columns.length - 1 : tbl.columns.length);
+  }
+  const ds = node.params?.dataset || "";
+  if (node.type === "pattern_bank" || ds === "hopfield_patterns") return 25;
+  if (ds === "rgb_colors") return 3;
+  return 2;
 }
 
 function getPortPosition(nodeId, kind) {
@@ -557,10 +569,26 @@ function getNeuronAnchors(nodeId, side) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
   if (!node) return [getPortPosition(nodeId, side)];
   const b = getNodeBounds(nodeId);
+
+  if ((node.type === "dataset" || node.type === "pattern_bank") && side === "out") {
+    const fCount = getDatasetFeatureCount(node);
+    const strands = Math.min(fCount, 6);
+    const x = b.x + b.w;
+    const pad = 12;
+    const yStart = b.y + pad;
+    const yEnd = b.y + Math.max(pad + 4, b.h - pad);
+    const anchors = [];
+    for (let i = 0; i < strands; i++) {
+      const t = strands === 1 ? 0.5 : i / (strands - 1);
+      anchors.push({ x, y: yStart + t * (yEnd - yStart) });
+    }
+    return anchors;
+  }
+
   const count = getNodeUnits(node);
   if (isNeuralType(node.type) && count > 1) {
     const x = side === "out" ? b.x + b.w : b.x;
-    const capPad = 20;
+    const capPad = 25;
     const yStart = b.y + capPad;
     const yEnd = b.y + b.h - capPad;
     const strands = Math.min(count, 7);
@@ -639,6 +667,7 @@ function renderEdges() {
 
     const srcIsNeural = isNeuralType(srcNode.type);
     const dstIsNeural = isNeuralType(dstNode.type);
+    const srcIsDataset = srcNode.type === "dataset" || srcNode.type === "pattern_bank";
     const involvesPatternMatcher =
       srcNode.type === "pattern_matcher" || dstNode.type === "pattern_matcher";
 
@@ -689,17 +718,25 @@ function renderEdges() {
       );
     };
 
-    // Draw distributed synaptic strands between Neuron Bags OR between a Neuron Bag and Pattern Matcher!
-    if ((srcIsNeural && dstIsNeural) || (involvesPatternMatcher && (srcIsNeural || dstIsNeural))) {
+    // Draw multi-strand synaptic bundles for Dataset->Bag, Bag->Bag, and Bag<->PatternMatcher!
+    if (
+      (srcIsNeural && dstIsNeural) ||
+      (srcIsDataset && (dstIsNeural || dstNode.type === "pattern_matcher")) ||
+      (involvesPatternMatcher && (srcIsNeural || dstIsNeural))
+    ) {
       const srcAnchors = getNeuronAnchors(edge.source, "out");
       const dstAnchors = getNeuronAnchors(edge.target, "in");
-      const mTotal = srcIsNeural ? getNodeUnits(srcNode) : 1;
+      const mTotal = srcIsDataset
+        ? getDatasetFeatureCount(srcNode)
+        : srcIsNeural
+          ? getNodeUnits(srcNode)
+          : 1;
       const nTotal = dstIsNeural ? getNodeUnits(dstNode) : 1;
       const isFanIn = mTotal > 1 && nTotal === 1;
       const isFanOut = mTotal === 1 && nTotal > 1;
-      const srcLayerIdx = srcIsNeural ? getLayerIndexInMlp(srcNode.id) : -1;
+      const srcLayerIdx = srcIsDataset ? 0 : srcIsNeural ? getLayerIndexInMlp(srcNode.id) : -1;
       const wMat =
-        srcIsNeural && dstIsNeural && mlpWeights && srcLayerIdx >= 0 && mlpWeights[srcLayerIdx]
+        (srcIsNeural || srcIsDataset) && dstIsNeural && mlpWeights && srcLayerIdx >= 0 && mlpWeights[srcLayerIdx]
           ? mlpWeights[srcLayerIdx]
           : null;
       const flatSom =
@@ -724,19 +761,23 @@ function renderEdges() {
 
           let color = involvesPatternMatcher
             ? "#f59e0b"
-            : state.theme === "dark"
-              ? isFanIn
-                ? "#38bdf8"
-                : isFanOut
-                  ? "#a78bfa"
-                  : "#818cf8"
-              : isFanIn
-                ? "#0284c7"
-                : isFanOut
-                  ? "#7c3aed"
-                  : "#4f46e5";
-          let opacity = denseBus ? 0.42 : isFanIn || isFanOut ? 0.82 : 0.56;
-          let width = isFanIn || isFanOut ? 1.9 : 1.4;
+            : srcIsDataset
+              ? state.theme === "light"
+                ? "#0d9488"
+                : "#2dd4bf"
+              : state.theme === "dark"
+                ? isFanIn
+                  ? "#38bdf8"
+                  : isFanOut
+                    ? "#a78bfa"
+                    : "#818cf8"
+                : isFanIn
+                  ? "#0284c7"
+                  : isFanOut
+                    ? "#7c3aed"
+                    : "#4f46e5";
+          let opacity = denseBus ? 0.42 : isFanIn || isFanOut ? 0.82 : 0.6;
+          let width = isFanIn || isFanOut ? 1.9 : 1.45;
 
           if (wMat && wMat[si] && wMat[si][di] != null) {
             const wv = wMat[si][di];
@@ -1359,6 +1400,7 @@ function renderInspector() {
     `;
   } else if (node.type === "pattern_matcher") {
     fieldsHtml += `
+      <p class="muted"><strong>How to wire:</strong> Connect <em>Dataset &rarr; Pattern Matcher &rarr; Neuron Bag</em> for Winner-Take-All (BMU) matching. Add <em>Neighborhood &rarr; Bag</em> for full Kohonen SOM.</p>
       <div class="field-row">
         <div class="field">
           <label>Similarity Metric</label>
@@ -1383,6 +1425,7 @@ function renderInspector() {
     `;
   } else if (node.type === "neighborhood") {
     fieldsHtml += `
+      <p class="muted"><strong>How to wire:</strong> Connect <em>Neighborhood &rarr; Neuron Bag</em> alongside <em>Pattern Matcher</em> so winning neurons pull topological neighbors together (Kohonen SOM).</p>
       <div class="field-row">
         <div class="field">
           <label>Lateral Kernel</label>
@@ -1399,6 +1442,7 @@ function renderInspector() {
     `;
   } else if (node.type === "hebbian_rule") {
     fieldsHtml += `
+      <p class="muted"><strong>How to wire:</strong> Connect <em>Hebbian Rule &rarr; Neuron Bag</em> (with a recurrent loop ↻ on the bag) to store &amp; recall associative patterns (Hopfield).</p>
       <div class="field">
         <label>Plasticity Rule</label>
         <select id="inp-hebb-kind">
@@ -1413,6 +1457,7 @@ function renderInspector() {
     `;
   } else if (node.type === "backprop_rule") {
     fieldsHtml += `
+      <p class="muted"><strong>How to wire:</strong> Connect <em>Output Neuron &rarr; Error / Backprop</em> to set the supervised loss, learning rate, and momentum for MLP / Perceptron training.</p>
       <div class="field">
         <label>Objective Loss</label>
         <select id="inp-loss">

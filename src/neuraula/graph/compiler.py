@@ -683,10 +683,9 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         if n.id in depth:
             grouped.setdefault(depth[n.id], []).append(n)
     sorted_depths = sorted(grouped.keys())
-    if len(sorted_depths) < 2:
+    if len(sorted_depths) < 1:
         raise GraphCompilationError(
-            "Connect at least two stages of Neurons / Neuron Bags from the Dataset "
-            "(or attach Pattern Matcher / Hebbian Rule for unsupervised/recurrent learning)."
+            "Connect at least one Neuron or Neuron Bag from the Dataset."
         )
 
     layer_sizes: list[int] = []
@@ -699,37 +698,52 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         learning_rate = float(bp.params.get("learning_rate", learning_rate))
         momentum = float(bp.params.get("momentum", momentum))
 
-    for d_idx, d in enumerate(sorted_depths):
-        grp = grouped[d]
-        is_first = d_idx == 0
-        is_last = d_idx == len(sorted_depths) - 1
-
-        if is_first:
-            units = sum(effective_units(n) for n in grp)
-            if all(effective_units(n) == 1 for n in grp) and units != X.shape[1]:
-                units = X.shape[1]
-            layer_sizes.append(units)
-        else:
-            units = sum(effective_units(n) for n in grp)
-            if is_last:
-                units = max(1, y.shape[1] if y is not None else 1)
-            if not backprops:
-                for n in grp:
-                    if "learning_rate" in n.params:
-                        learning_rate = float(n.params["learning_rate"])
-                    if "momentum" in n.params:
-                        momentum = float(n.params["momentum"])
-            default_act = "sigmoid" if is_last else "tanh"
-            act = str(grp[0].params.get("activation", default_act))
-            if act not in ("linear", "sigmoid", "tanh", "relu"):
-                act = default_act
-            layer_sizes.append(units)
-            activations.append(act)
-
-    if layer_sizes[0] != X.shape[1]:
-        raise GraphCompilationError(
-            f"First Neuron/Bag stage has {layer_sizes[0]} units, but dataset has {X.shape[1]} features."
+    # Determine whether stage 0 is an explicit pass-through input layer (units == n_features and linear)
+    # or already Layer 1 (computing neurons receiving weights directly from Dataset features).
+    first_grp = grouped[sorted_depths[0]]
+    first_units = sum(effective_units(n) for n in first_grp)
+    first_is_passthrough = (
+        len(sorted_depths) >= 2
+        and (
+            any(n.type == "input_layer" for n in first_grp)
+            or (
+                first_units == X.shape[1]
+                and all(str(n.params.get("activation", "tanh")) == "linear" for n in first_grp)
+            )
         )
+    )
+
+    if first_is_passthrough:
+        layer_sizes.append(X.shape[1])
+        compute_depths = sorted_depths[1:]
+    else:
+        # Dataset itself supplies X.shape[1] input features directly into Layer 1!
+        layer_sizes.append(int(X.shape[1]))
+        compute_depths = sorted_depths
+
+    if not compute_depths:
+        raise GraphCompilationError(
+            "Connect at least one computing Neuron or Neuron Bag from the Dataset."
+        )
+
+    for c_idx, d in enumerate(compute_depths):
+        grp = grouped[d]
+        is_last = c_idx == len(compute_depths) - 1
+        units = sum(effective_units(n) for n in grp)
+        if is_last:
+            units = max(1, y.shape[1] if y is not None else 1)
+        if not backprops:
+            for n in grp:
+                if "learning_rate" in n.params:
+                    learning_rate = float(n.params["learning_rate"])
+                if "momentum" in n.params:
+                    momentum = float(n.params["momentum"])
+        default_act = "sigmoid" if is_last else "tanh"
+        act = str(grp[0].params.get("activation", default_act))
+        if act not in ("linear", "sigmoid", "tanh", "relu"):
+            act = default_act
+        layer_sizes.append(units)
+        activations.append(act)
 
     model = MLP(
         layer_sizes=layer_sizes,
@@ -800,8 +814,8 @@ def get_presets() -> list[dict[str, Any]]:
     return [
         {
             "id": "mlp_xor",
-            "title": "MLP — XOR (Bags + Backprop)",
-            "subtitle": "Bag(2) → Bag(6) → Neuron(1) → Error/Backprop",
+            "title": "MLP — XOR (Dataset → Bag → Out)",
+            "subtitle": "XOR (2 features) → Bag(6) → Neuron(1) → Error/Backprop",
             "kind": "mlp",
             "graph": {
                 "name": "MLP XOR",
@@ -810,48 +824,39 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "ds1",
                         "type": "dataset",
                         "label": "XOR Dataset",
-                        "x": 35,
-                        "y": 170,
+                        "x": 45,
+                        "y": 175,
                         "params": {"dataset": "xor", "n_samples": 120, "noise": 0.08, "seed": 42},
-                    },
-                    {
-                        "id": "b_in",
-                        "type": "neuron",
-                        "label": "Bag (2)",
-                        "x": 235,
-                        "y": 140,
-                        "params": {"units": 2, "activation": "linear"},
                     },
                     {
                         "id": "b_hid",
                         "type": "neuron",
-                        "label": "Bag (6)",
-                        "x": 420,
-                        "y": 140,
+                        "label": "Hidden Bag",
+                        "x": 310,
+                        "y": 135,
                         "params": {"units": 6, "activation": "tanh"},
                     },
                     {
                         "id": "n_out",
                         "type": "neuron",
-                        "label": "Out",
-                        "x": 605,
-                        "y": 180,
+                        "label": "Output",
+                        "x": 525,
+                        "y": 185,
                         "params": {"units": 1, "activation": "sigmoid"},
                     },
                     {
                         "id": "op_bp",
                         "type": "backprop_rule",
                         "label": "Error / Backprop",
-                        "x": 745,
-                        "y": 182,
+                        "x": 690,
+                        "y": 185,
                         "params": {"loss": "mse", "learning_rate": 0.45, "momentum": 0.5},
                     },
                 ],
                 "edges": [
-                    {"id": "e1", "source": "ds1", "target": "b_in"},
-                    {"id": "e2", "source": "b_in", "target": "b_hid"},
-                    {"id": "e3", "source": "b_hid", "target": "n_out"},
-                    {"id": "e4", "source": "n_out", "target": "op_bp"},
+                    {"id": "e1", "source": "ds1", "target": "b_hid"},
+                    {"id": "e2", "source": "b_hid", "target": "n_out"},
+                    {"id": "e3", "source": "n_out", "target": "op_bp"},
                 ],
             },
         },
@@ -1024,7 +1029,7 @@ def get_presets() -> list[dict[str, Any]]:
         {
             "id": "kohonen_rgb",
             "title": "Kohonen SOM — RGB Colors",
-            "subtitle": "Bag(3) → Pattern Matcher → Bag(100) + Neighborhood",
+            "subtitle": "RGB (3D) → Pattern Matcher → Bag(100) + Neighborhood",
             "kind": "kohonen",
             "graph": {
                 "name": "Kohonen RGB Color Map",
@@ -1033,48 +1038,39 @@ def get_presets() -> list[dict[str, Any]]:
                         "id": "ds1",
                         "type": "dataset",
                         "label": "RGB Dataset",
-                        "x": 35,
+                        "x": 40,
                         "y": 175,
                         "params": {"dataset": "rgb_colors", "n_samples": 160, "seed": 42},
-                    },
-                    {
-                        "id": "b_in",
-                        "type": "neuron",
-                        "label": "Bag (3)",
-                        "x": 235,
-                        "y": 145,
-                        "params": {"units": 3, "activation": "linear"},
                     },
                     {
                         "id": "op_match",
                         "type": "pattern_matcher",
                         "label": "Pattern Matcher",
-                        "x": 375,
-                        "y": 187,
+                        "x": 285,
+                        "y": 182,
                         "params": {"metric": "euclidean", "competition": "wta"},
                     },
                     {
                         "id": "b_map",
                         "type": "neuron",
                         "label": "Bag (100)",
-                        "x": 595,
-                        "y": 145,
+                        "x": 545,
+                        "y": 135,
                         "params": {"units": 100, "rows": 10, "cols": 10, "activation": "linear"},
                     },
                     {
                         "id": "op_neigh",
                         "type": "neighborhood",
                         "label": "Neighborhood",
-                        "x": 555,
-                        "y": 315,
+                        "x": 495,
+                        "y": 335,
                         "params": {"neighborhood": "gaussian", "learning_rate": 0.5},
                     },
                 ],
                 "edges": [
-                    {"id": "e1", "source": "ds1", "target": "b_in"},
-                    {"id": "e2", "source": "b_in", "target": "op_match"},
-                    {"id": "e3", "source": "op_match", "target": "b_map"},
-                    {"id": "e4", "source": "op_neigh", "target": "b_map"},
+                    {"id": "e1", "source": "ds1", "target": "op_match"},
+                    {"id": "e2", "source": "op_match", "target": "b_map"},
+                    {"id": "e3", "source": "op_neigh", "target": "b_map"},
                 ],
             },
         },

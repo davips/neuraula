@@ -771,15 +771,15 @@ html[data-theme="light"] .pill-vis  { background: #e0f2fe; color: #075985; }
 }
 
 /* Dataset Card Node */
-.graph-node.node-card { width: 134px; }
+.graph-node.node-card { width: 154px; }
 
 .node-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 7px;
+  padding: 6px 9px;
   border-radius: 8px 8px 0 0;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   border-bottom: 1px solid var(--border);
 }
@@ -804,17 +804,17 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e0f2fe; col
 .node-delete:hover { color: var(--danger); }
 
 .node-body {
-  padding: 6px 7px;
-  font-size: 10.5px;
+  padding: 8px 9px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--muted);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .node-body strong { color: var(--text); font-weight: 800; }
 
-/* ---------- UNIFORM NEURON (40px circle) & ORDINARY NEURON BAG (40x120px elongated stadium) ---------- */
+/* ---------- UNIFORM NEURON (50px circle) & ORDINARY NEURON BAG (50x150px elongated stadium) ---------- */
 .graph-node.node-circle {
   background: radial-gradient(circle at 35% 30%, var(--soma-grad-a), var(--soma-grad-b) 78%);
   display: flex;
@@ -825,15 +825,15 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e0f2fe; col
 }
 
 .graph-node.node-circle.node-single {
-  width: 40px;
-  height: 40px;
+  width: 50px;
+  height: 50px;
   border-radius: 50%;
 }
 
 .graph-node.node-circle.node-bag {
-  width: 40px;
-  height: 120px;
-  border-radius: 20px;
+  width: 50px;
+  height: 150px;
+  border-radius: 25px;
   box-shadow:
     0 0 0 2px var(--soma-ring-gap),
     0 0 0 3.5px rgba(129, 140, 248, 0.55),
@@ -841,15 +841,15 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e0f2fe; col
 }
 
 .circle-core {
-  width: 21px;
-  height: 21px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #93c5fd, #4f46e5);
   box-shadow: inset 0 0 5px rgba(255, 255, 255, 0.45);
 }
 
 .circle-count {
-  font-size: 14.5px;
+  font-size: 16.5px;
   font-weight: 900;
   color: var(--text);
   line-height: 1;
@@ -897,10 +897,11 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e0f2fe; col
 .graph-node.node-operator {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 12px;
-  border-radius: 6px;
-  min-width: 116px;
+  gap: 9px;
+  padding: 10px 15px;
+  border-radius: 8px;
+  min-width: 144px;
+  min-height: 48px;
   background: var(--panel-alt);
   border: 2px solid var(--border-strong);
 }
@@ -911,7 +912,7 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e0f2fe; col
 .graph-node.node-operator.op-backprop_rule { border-color: #38bdf8; }
 
 .op-icon {
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 900;
   line-height: 1;
 }
@@ -923,17 +924,17 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e0f2fe; col
 .op-text {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 .op-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   color: var(--text);
-  line-height: 1.15;
+  line-height: 1.2;
   white-space: nowrap;
 }
 .op-sub {
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 700;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--muted);
