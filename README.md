@@ -25,7 +25,14 @@ poetry install
 poetry run neuraula serve --host 127.0.0.1 --port 8000
 ```
 
-Then open `http://127.0.0.1:8000` in your browser. Drag individual `Neuron` blocks or layer/grid/memory blocks onto the canvas, wire ports together, or load one of the built-in presets.
+Then open `http://127.0.0.1:8000` in your browser.
+
+### Studio Capabilities
+- **Universal Neuron & Bag Building Block**: Every network (MLP, Kohonen SOM, Hopfield, and custom topologies) is built from the same `Neuron` (`40px` circle for `1` neuron) and `Neuron Bag` (`40×120px` elongated stadium for `N` neurons) blocks configured by rule (`perceptron`, `input`, `competitive`, `hopfield`).
+- **Editable Scrollable Dataset Table**: View and edit every dataset cell directly (`≤ 4` rows/columns displayed in full; `> 4` rows/columns displayed partially with vertical and horizontal scrollbars).
+- **Freehand Arbitrary-Region Lasso Selection**: Drag any freehand shape around multiple bags/neurons to multi-select, move, batch-edit, or delete them together.
+- **Scroll Wheel Zoom & Dark/Light High-Contrast Themes**: Toggle mouse-wheel zoom on both the node-graph canvas and metric charts, and invert between pure-black Dark and pure-white Light WCAG high-contrast themes.
+- **Optional Google Drive Auto-Sync & Full Weight Snapshots**: Work offline in Local Mode or optionally sign in with Google (`--google-client-id` or `NEURAULA_GOOGLE_CLIENT_ID`, or paste in the UI modal) to save immediately on login, auto-save named graphs/configs on every edit, and click **Save State + Weights** to persist full trained weights of running or completed networks.
 
 ## Testing on a Remote Headless Server (e.g., `ciaagro`)
 

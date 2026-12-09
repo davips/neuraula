@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -68,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
     serve_cmd.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     serve_cmd.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     serve_cmd.add_argument("--reload", action="store_true", help="Enable auto-reload for dev.")
+    serve_cmd.add_argument(
+        "--google-client-id",
+        default="",
+        help="Optional Google OAuth2 Web Client ID for Google Drive sync.",
+    )
 
     sub.add_parser("bench", help="Run a quick headless benchmark of MLP, Kohonen SOM, and Hopfield.")
 
@@ -79,6 +85,9 @@ def main(argv: list[str] | None = None) -> int:
         host = getattr(args, "host", "127.0.0.1")
         port = getattr(args, "port", 8000)
         reload_flag = getattr(args, "reload", False)
+        g_cid = getattr(args, "google_client_id", "")
+        if g_cid:
+            os.environ["NEURAULA_GOOGLE_CLIENT_ID"] = g_cid
         print(f"Starting NeurAula Visual Studio at http://{host}:{port}")
         uvicorn.run("neuraula.web.app:app", host=host, port=port, reload=reload_flag)
         return 0

@@ -8,14 +8,15 @@ from pydantic import BaseModel, Field
 
 NodeType = Literal[
     "dataset",
+    "pattern_bank",
     "neuron",
+    "visualizer",
+    # Backward-compatible legacy aliases normalized to universal 'neuron' building blocks:
     "input_layer",
     "dense_layer",
     "output_layer",
     "kohonen_grid",
-    "pattern_bank",
     "hopfield_memory",
-    "visualizer",
 ]
 
 
@@ -44,6 +45,30 @@ class GraphSpec(BaseModel):
     name: str = "Untitled Network"
     nodes: list[NodeSpec]
     edges: list[EdgeSpec]
+
+
+class DatasetPreviewRequest(BaseModel):
+    """Parameters to preview or initialize a dataset table before or during graph building."""
+
+    node_type: Literal["dataset", "pattern_bank"] = "dataset"
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class DatasetTablePayload(BaseModel):
+    """Editable tabular dataset representation (columns and rows)."""
+
+    columns: list[str]
+    rows: list[list[float]]
+    has_target: bool = False
+    row_labels: list[str] | None = None
+
+
+class SessionRestoreRequest(BaseModel):
+    """Payload to restore a saved graph, dataset, and full trained model weights."""
+
+    graph: GraphSpec
+    dataset_table: DatasetTablePayload | None = None
+    model_weights: dict[str, Any] | None = None
 
 
 class TrainRequest(BaseModel):

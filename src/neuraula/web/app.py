@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -10,12 +11,20 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from neuraula.graph.compiler import GraphCompilationError, SessionManager, get_presets
+from neuraula.graph.compiler import (
+    GraphCompilationError,
+    SessionManager,
+    get_presets,
+    preview_dataset_table,
+)
 from neuraula.graph.schema import (
+    DatasetPreviewRequest,
+    DatasetTablePayload,
     GraphSpec,
     HopfieldRecallRequest,
     HopfieldStateRequest,
     PredictRequest,
+    SessionRestoreRequest,
     TrainRequest,
 )
 from neuraula.models.hopfield import HopfieldNetwork
@@ -30,7 +39,7 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title="NeurAula Studio",
         description="Interactive visual node-graph studio for MLP, Kohonen SOM, and Hopfield networks.",
-        version="0.1.0",
+        version="0.2.0",
     )
     sessions = SessionManager()
 
@@ -44,14 +53,41 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Frontend assets not found.")
         return FileResponse(str(index_file))
 
+    @application.get("/api/config")
+    def get_config() -> dict[str, Any]:
+        return {
+            "google_client_id": os.environ.get("NEURAULA_GOOGLE_CLIENT_ID", "").strip(),
+            "version": "0.2.0",
+        }
+
     @application.get("/api/presets")
     def list_presets() -> dict[str, Any]:
         return {"presets": get_presets()}
+
+    @application.post("/api/dataset/preview")
+    def dataset_preview(req: DatasetPreviewRequest) -> dict[str, Any]:
+        try:
+            table = preview_dataset_table(req.node_type, req.params)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"dataset_table": table}
 
     @application.post("/api/session/build")
     def build_session(spec: GraphSpec) -> dict[str, Any]:
         try:
             session = sessions.create(spec)
+        except (GraphCompilationError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return session.state_payload()
+
+    @application.post("/api/session/restore")
+    def restore_session(req: SessionRestoreRequest) -> dict[str, Any]:
+        try:
+            session = sessions.restore(
+                spec=req.graph,
+                dataset_table=req.dataset_table,
+                model_weights=req.model_weights,
+            )
         except (GraphCompilationError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return session.state_payload()
@@ -63,6 +99,25 @@ def create_app() -> FastAPI:
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return session.state_payload()
+
+    @application.get("/api/session/{session_id}/export")
+    def export_session(session_id: str) -> dict[str, Any]:
+        try:
+            session = sessions.get(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return session.export_full_state()
+
+    @application.put("/api/session/{session_id}/dataset")
+    def update_session_dataset(session_id: str, table: DatasetTablePayload) -> dict[str, Any]:
+        try:
+            session = sessions.get(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        try:
+            return session.update_dataset(table)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @application.post("/api/session/{session_id}/train")
     def train_session(session_id: str, req: TrainRequest) -> dict[str, Any]:

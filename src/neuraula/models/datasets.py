@@ -16,6 +16,11 @@ def make_mlp_dataset(
     """Generate a 2D binary classification dataset for MLP training and visualization."""
     rng = np.random.default_rng(seed)
 
+    if name == "xor_table":
+        X = np.array([[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]], dtype=np.float64)
+        y = np.array([[0.0], [1.0], [1.0], [0.0]], dtype=np.float64)
+        return X, y
+
     if name == "xor":
         centers = np.array([[-0.8, -0.8], [-0.8, 0.8], [0.8, -0.8], [0.8, 0.8]])
         labels = np.array([0.0, 1.0, 1.0, 0.0])

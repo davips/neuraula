@@ -15,8 +15,8 @@ class HopfieldNetwork(NeuralNetwork):
 
     def __init__(self, rows: int = 5, cols: int = 5, seed: int = 42) -> None:
         super().__init__(name="HopfieldNetwork")
-        if rows < 2 or cols < 2:
-            raise ValueError("Hopfield grid must be at least 2x2.")
+        if rows < 1 or cols < 1 or (rows * cols) < 2:
+            raise ValueError("Hopfield network must contain at least 2 neurons.")
         self.rows = int(rows)
         self.cols = int(cols)
         self.n_neurons = self.rows * self.cols
@@ -237,3 +237,43 @@ class HopfieldNetwork(NeuralNetwork):
             "best_match_name": match_name,
             "best_match_overlap": match_ov,
         }
+
+    def export_weights(self) -> dict[str, Any]:
+        """Export full-precision Hopfield synaptic matrix, stored patterns, and state."""
+        return {
+            "kind": "hopfield",
+            "rows": self.rows,
+            "cols": self.cols,
+            "n_neurons": self.n_neurons,
+            "seed": self.seed,
+            "weights": self.weights.tolist(),
+            "state": self.state.astype(int).tolist(),
+            "stored_patterns": [p.astype(int).tolist() for p in self.stored_patterns],
+            "pattern_names": list(self.pattern_names),
+            "energy_history": list(self.energy_history),
+            "step_count": self.step_count,
+            "last_updated_index": self.last_updated_index,
+            "converged": self.converged,
+        }
+
+    def load_weights(self, state: dict[str, Any]) -> None:
+        """Restore full-precision Hopfield synaptic matrix, stored patterns, and state."""
+        if "stored_patterns" in state:
+            self.stored_patterns = [self._to_bipolar(p) for p in state["stored_patterns"]]
+        if "pattern_names" in state:
+            self.pattern_names = [str(n) for n in state["pattern_names"]]
+        if "weights" in state:
+            self.weights = np.asarray(state["weights"], dtype=np.float64).reshape(
+                self.n_neurons, self.n_neurons
+            )
+            self._sync_weights_to_synapses()
+        if "state" in state:
+            self.state = self._to_bipolar(state["state"]).copy()
+            self._sync_state_to_neurons()
+        self.step_count = int(state.get("step_count", 0))
+        self.last_updated_index = state.get("last_updated_index")
+        self.converged = bool(state.get("converged", self._is_fixed_point()))
+        if "energy_history" in state and state["energy_history"]:
+            self.energy_history = [float(v) for v in state["energy_history"]]
+        else:
+            self.energy_history = [self.energy(self.state)]

@@ -1,17 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NeurAula — Visual Neural Network Studio</title>
   <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-dot"></span>
       <h1>NeurAula</h1>
-      <span class="brand-sub">Visual Node-Graph Studio</span>
+      <span class="brand-sub">Unified Neuron Studio</span>
     </div>
 
     <div class="toolbar-group">
@@ -21,88 +22,120 @@
     </div>
 
     <div class="toolbar-group">
+      <label class="preset-label" for="project-name">Name</label>
+      <input id="project-name" type="text" class="project-name-input" value="MLP XOR" placeholder="Project save name..." title="Project name (auto-saved to Google Drive on changes when signed in)" />
+      <button id="btn-save-weights" class="btn btn-secondary" title="Save full current state including trained weights of running or completed network">Save State + Weights</button>
+      <button id="btn-open-files" class="btn btn-ghost" title="Load saved project from Google Drive or local file">Load</button>
+      <button id="btn-google-auth" class="btn btn-ghost" title="Optional Google Drive sign-in for automatic cloud sync">Google Login</button>
+      <div id="drive-status" class="status-badge" title="Cloud persistence status">Local Mode</div>
+    </div>
+
+    <div class="toolbar-group">
       <button id="btn-build" class="btn btn-primary">Build Graph</button>
       <button id="btn-step" class="btn btn-secondary" disabled>Step</button>
       <button id="btn-play" class="btn btn-accent" disabled>Train</button>
       <button id="btn-reset" class="btn btn-ghost" disabled>Reset</button>
+      <button id="btn-theme" class="btn btn-ghost" title="Invert between Dark and Light theme">☀ Light</button>
+      <div id="status-badge" class="status-badge">Ready</div>
     </div>
-
-    <div id="status-badge" class="status-badge">Ready</div>
   </header>
 
   <main class="workspace">
-    <!-- Left Palette -->
+    <!-- Left Palette, Node Inspector & Editable Dataset Table -->
     <aside class="palette">
-      <div class="panel-header">Blocks</div>
-      <p class="palette-hint">Click a block to add it to the canvas. Drag from ● out to ● in to connect.</p>
+      <div class="panel-header">Building Blocks</div>
+      <p class="palette-hint">All networks (MLP, Kohonen, Hopfield) share the same Neuron (1) &amp; Bag (N) building block.</p>
 
       <div class="palette-section">
-        <div class="section-label">Data Sources</div>
+        <div class="section-label">Universal Neurons &amp; Bags</div>
+        <button class="palette-item" data-add-node="neuron_single">
+          <span class="pill pill-mlp">○</span> Neuron (1)
+        </button>
+        <button class="palette-item" data-add-node="neuron_bag">
+          <span class="pill pill-mlp">⑥</span> Neuron Bag (N)
+        </button>
+        <button class="palette-item" data-add-node="input_bag">
+          <span class="pill pill-data">②</span> Input Neuron Bag
+        </button>
+        <button class="palette-item" data-add-node="som_bag">
+          <span class="pill pill-som">64</span> Kohonen Bag (Competitive)
+        </button>
+        <button class="palette-item" data-add-node="hopfield_bag">
+          <span class="pill pill-hop">25</span> Hopfield Bag (Recurrent)
+        </button>
+      </div>
+
+      <div class="palette-section">
+        <div class="section-label">Data &amp; Inspection</div>
         <button class="palette-item" data-add-node="dataset">
           <span class="pill pill-data">DATA</span> Dataset
         </button>
         <button class="palette-item" data-add-node="pattern_bank">
           <span class="pill pill-data">PAT</span> Pattern Bank (5×5)
         </button>
-      </div>
-
-      <div class="palette-section">
-        <div class="section-label">Neurons &amp; Bags</div>
-        <button class="palette-item" data-add-node="neuron">
-          <span class="pill pill-mlp">○</span> Neuron (1)
-        </button>
-        <button class="palette-item" data-add-node="dense_layer">
-          <span class="pill pill-mlp">⑥</span> Neuron Bag (N)
-        </button>
-        <button class="palette-item" data-add-node="input_layer">
-          <span class="pill pill-data">②</span> Input Bag
-        </button>
-        <button class="palette-item" data-add-node="output_layer">
-          <span class="pill pill-mlp">OUT</span> Output Neuron
-        </button>
-      </div>
-
-      <div class="palette-section">
-        <div class="section-label">Unsupervised &amp; Recurrent</div>
-        <button class="palette-item" data-add-node="kohonen_grid">
-          <span class="pill pill-som">SOM</span> Kohonen Grid
-        </button>
-        <button class="palette-item" data-add-node="hopfield_memory">
-          <span class="pill pill-hop">HOP</span> Hopfield Memory
-        </button>
-      </div>
-
-      <div class="palette-section">
-        <div class="section-label">Inspection</div>
         <button class="palette-item" data-add-node="visualizer">
           <span class="pill pill-vis">VIS</span> Visualizer
         </button>
       </div>
 
-      <div class="panel-header inspector-title">Node Inspector</div>
+      <div class="panel-header section-divider">
+        <span>Node Inspector</span>
+        <span id="selection-count-tag" class="kind-tag hidden">0 sel</span>
+      </div>
       <div id="inspector" class="inspector">
-        <p class="muted">Select a node on the canvas to edit its parameters.</p>
+        <p class="muted">Select a block or drag around multiple bags to inspect and edit.</p>
+      </div>
+
+      <div class="panel-header section-divider">
+        <span>Dataset Cells</span>
+        <span id="dataset-dim-tag" class="kind-tag">—</span>
+      </div>
+      <div id="dataset-editor" class="dataset-editor">
+        <div class="dataset-toolbar">
+          <button id="btn-ds-add-row" class="btn btn-ghost btn-sm" title="Append a row">+ Row</button>
+          <button id="btn-ds-del-row" class="btn btn-ghost btn-sm" title="Remove last row">− Row</button>
+          <button id="btn-ds-reset" class="btn btn-ghost btn-sm" title="Reset cells to generator defaults">Reset Cells</button>
+        </div>
+        <div id="dataset-table-wrap" class="dataset-table-wrap">
+          <p class="muted">Add a Dataset block to view and edit cells.</p>
+        </div>
       </div>
     </aside>
 
     <!-- Center Visual Node-Graph Canvas -->
     <section class="canvas-pane">
       <div id="error-banner" class="error-banner hidden"></div>
-      <div id="graph-canvas" class="graph-canvas">
-        <svg id="edge-layer" class="edge-layer">
-          <defs>
-            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
-            </marker>
-            <marker id="arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
-            </marker>
-          </defs>
-        </svg>
-        <div id="node-layer" class="node-layer"></div>
+
+      <div class="canvas-toolbar">
+        <label class="zoom-toggle-chip" title="Enable mouse wheel scroll to zoom on the node graph and metric charts">
+          <input type="checkbox" id="chk-scroll-zoom" checked />
+          <span>Scroll Wheel Zoom</span>
+        </label>
+        <button id="btn-zoom-out" class="btn btn-ghost btn-sm" title="Zoom out">−</button>
+        <button id="btn-zoom-reset" class="btn btn-ghost btn-sm" title="Reset zoom to 100%">100%</button>
+        <button id="btn-zoom-in" class="btn btn-ghost btn-sm" title="Zoom in">+</button>
       </div>
+
+      <div id="graph-canvas" class="graph-canvas">
+        <div id="graph-stage-sizer" class="graph-stage-sizer">
+          <div id="graph-stage" class="graph-stage">
+            <div id="node-layer" class="node-layer"></div>
+            <svg id="edge-layer" class="edge-layer">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" />
+                </marker>
+                <marker id="arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+                </marker>
+              </defs>
+            </svg>
+          </div>
+        </div>
+      </div>
+
       <div class="canvas-footer">
-        <span>Drag nodes to arrange · Drag port-to-port to connect · Drag either end of a connection to move it · Click badge to delete</span>
+        <span>Drag empty space to lasso-select bags (any shape) · Drag ● tip handle or occupied input port to move connection · Scroll wheel zooms charts</span>
       </div>
     </section>
 
@@ -122,6 +155,17 @@
       </div>
     </aside>
   </main>
+
+  <!-- Modal for Google Drive Files / Optional OAuth Setup / Local Import-Export -->
+  <div id="drive-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-title">Saved Projects &amp; Google Drive Sync</h2>
+        <button id="btn-modal-close" class="btn btn-ghost btn-sm">&times; Close</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
 
   <script src="/static/app.js"></script>
 </body>

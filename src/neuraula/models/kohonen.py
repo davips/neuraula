@@ -24,8 +24,8 @@ class KohonenSOM(NeuralNetwork):
         seed: int = 42,
     ) -> None:
         super().__init__(name="KohonenSOM")
-        if rows < 2 or cols < 2:
-            raise ValueError("Kohonen SOM grid must be at least 2x2.")
+        if rows < 1 or cols < 1 or (rows * cols) < 2:
+            raise ValueError("Kohonen SOM must contain at least 2 competitive neurons.")
         if input_dim < 1:
             raise ValueError("input_dim must be positive.")
         if neighborhood not in ("gaussian", "bubble"):
@@ -236,3 +236,38 @@ class KohonenSOM(NeuralNetwork):
             "u_matrix": np.round(self.u_matrix(), 4).tolist(),
             "last_bmu": list(self.last_bmu) if self.last_bmu is not None else None,
         }
+
+    def export_weights(self) -> dict[str, Any]:
+        """Export full-precision SOM prototype weights and training history."""
+        return {
+            "kind": "kohonen",
+            "rows": self.rows,
+            "cols": self.cols,
+            "input_dim": self.input_dim,
+            "initial_lr": self.initial_lr,
+            "initial_sigma": self.initial_sigma,
+            "current_lr": self.current_lr,
+            "current_sigma": self.current_sigma,
+            "neighborhood": self.neighborhood,
+            "seed": self.seed,
+            "epoch": self.epoch,
+            "step_count": self.step_count,
+            "qe_history": list(self.qe_history),
+            "last_bmu": list(self.last_bmu) if self.last_bmu is not None else None,
+            "weights": self.weights.tolist(),
+        }
+
+    def load_weights(self, state: dict[str, Any]) -> None:
+        """Restore full-precision SOM prototype weights and training history."""
+        if "weights" in state:
+            w = np.asarray(state["weights"], dtype=np.float64)
+            self.weights = w.reshape(self.rows, self.cols, self.input_dim)
+        self.epoch = int(state.get("epoch", self.epoch))
+        self.step_count = int(state.get("step_count", self.step_count))
+        self.current_lr = float(state.get("current_lr", self.current_lr))
+        self.current_sigma = float(state.get("current_sigma", self.current_sigma))
+        if "qe_history" in state:
+            self.qe_history = [float(v) for v in state["qe_history"]]
+        bmu = state.get("last_bmu")
+        self.last_bmu = (int(bmu[0]), int(bmu[1])) if bmu is not None else None
+        self._sync_buffers_to_neurons()

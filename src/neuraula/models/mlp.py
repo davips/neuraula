@@ -291,3 +291,41 @@ class MLP(NeuralNetwork):
             "neuron_activations": mean_acts,
             "decision_boundary": self.decision_boundary(),
         }
+
+    def export_weights(self) -> dict[str, Any]:
+        """Export full-precision weights, biases, velocities, and training history."""
+        return {
+            "kind": "mlp",
+            "layer_sizes": list(self.layer_sizes),
+            "activations": list(self.activations),
+            "learning_rate": self.learning_rate,
+            "momentum": self.momentum,
+            "seed": self.seed,
+            "epoch": self.epoch,
+            "accuracy": self.accuracy,
+            "loss_history": list(self.loss_history),
+            "weights": [w.tolist() for w in self.weights],
+            "biases": [b.tolist() for b in self.biases],
+            "vel_w": [vw.tolist() for vw in self._vel_w],
+            "vel_b": [vb.tolist() for vb in self._vel_b],
+        }
+
+    def load_weights(self, state: dict[str, Any]) -> None:
+        """Restore full-precision weights, biases, velocities, and training history."""
+        if "weights" in state:
+            self.weights = [np.asarray(w, dtype=np.float64) for w in state["weights"]]
+        if "biases" in state:
+            self.biases = [np.atleast_2d(np.asarray(b, dtype=np.float64)) for b in state["biases"]]
+        if "vel_w" in state and len(state["vel_w"]) == len(self.weights):
+            self._vel_w = [np.asarray(vw, dtype=np.float64) for vw in state["vel_w"]]
+        else:
+            self._vel_w = [np.zeros_like(w) for w in self.weights]
+        if "vel_b" in state and len(state["vel_b"]) == len(self.biases):
+            self._vel_b = [np.atleast_2d(np.asarray(vb, dtype=np.float64)) for vb in state["vel_b"]]
+        else:
+            self._vel_b = [np.zeros_like(b) for b in self.biases]
+        self.epoch = int(state.get("epoch", self.epoch))
+        self.accuracy = float(state.get("accuracy", self.accuracy))
+        if "loss_history" in state:
+            self.loss_history = [float(v) for v in state["loss_history"]]
+        self._sync_buffers_to_neurons()
