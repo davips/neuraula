@@ -102,13 +102,23 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return RedirectResponse(url=auth_url)
 
     @application.get("/api/auth/google/callback", include_in_schema=False)
-    def google_auth_callback(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+    def google_auth_callback(
+        code: str = "",
+        state: str = "",
+        error: str = "",
+        error_description: str = "",
+    ) -> Any:
+        if not error and not code:
+            # Direct visit to callback URL without OAuth parameters -> start the login flow
+            return RedirectResponse(url="/api/auth/google/login")
         if error or not code:
-            msg = html.escape(error or "Authorization cancelled.")
+            detail = f"{error}: {error_description}".strip(": ") if error else "Authorization cancelled."
+            msg = html.escape(detail)
             return HTMLResponse(
-                content=f"<html><body style='font-family:sans-serif;background:#0a0e17;color:#fff;padding:24px;'>"
+                content=f"<html><body style='font-family:Georgia,serif;background:#0d1015;color:#f7f9fc;padding:24px;'>"
                 f"<h3>Google Sign-In did not complete</h3><p>{msg}</p>"
-                f"<script>setTimeout(()=>window.close(), 2200);</script></body></html>"
+                f"<p><a href='/api/auth/google/login' style='color:#60a5fa;'>Try signing in again</a></p>"
+                f"</body></html>"
             )
         try:
             status = store.complete_oauth_callback(code=code, state_token=state)
