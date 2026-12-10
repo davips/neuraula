@@ -213,12 +213,12 @@ def test_cycle_detection_raises_compilation_error() -> None:
         compile_graph(spec)
 
 
-def test_autosave_and_save_execution_without_login_never_404(tmp_path: Path) -> None:
+def test_autosave_and_save_execution_store_nothing_on_server(tmp_path: Path) -> None:
     client = TestClient(create_app(data_dir=tmp_path))
     presets = client.get("/api/presets").json()["presets"]
     mlp_graph = next(p for p in presets if p["id"] == "mlp_xor")["graph"]
 
-    # 1. Auto-save graph & config without login
+    # 1. Auto-save graph & config without login succeeds and writes nothing to server disk
     auto_res = client.post(
         "/api/projects/autosave",
         json={"name": "My XOR Auto", "graph": mlp_graph, "ui_config": {"theme": "dark"}},
@@ -226,6 +226,7 @@ def test_autosave_and_save_execution_without_login_never_404(tmp_path: Path) -> 
     assert auto_res.status_code == 200
     assert auto_res.json()["status"] == "ok"
     assert auto_res.json()["saved_to_drive"] is False
+    assert list(tmp_path.iterdir()) == []
 
     # 2. Clicking "Save Net State" WITHOUT login and EVEN BEFORE clicking Build Graph (or with stale session_id)
     save_unbuilt = client.post(
@@ -235,7 +236,7 @@ def test_autosave_and_save_execution_without_login_never_404(tmp_path: Path) -> 
     assert save_unbuilt.status_code == 200
     sid = save_unbuilt.json()["session_id"]
 
-    # 3. Train 50 epochs, save net execution state, and reload via /api/projects
+    # 3. Train 50 epochs, export net execution state for browser storage, and verify zero server files written
     client.post(f"/api/session/{sid}/train", json={"epochs": 50})
     pred_before = client.post(f"/api/session/{sid}/predict", json={"inputs": [0.8, -0.8]}).json()["output"]
 
@@ -244,18 +245,18 @@ def test_autosave_and_save_execution_without_login_never_404(tmp_path: Path) -> 
         json={"name": "My XOR Auto", "session_id": sid, "graph": mlp_graph},
     )
     assert save_trained.status_code == 200
-    exec_file = save_trained.json()["filename"]
-
-    listing = client.get("/api/projects").json()
-    assert listing["latest_autosave"]["name"] == "My XOR Auto"
-    assert any(item["filename"] == exec_file and item["includes_weights"] for item in listing["local"])
-
-    loaded = client.get(f"/api/projects/local/{exec_file}")
-    assert loaded.status_code == 200
-    payload = loaded.json()
+    assert save_trained.json()["saved_to_drive"] is False
+    payload = save_trained.json()["exported_payload"]
     assert payload["includes_weights"] is True
     assert payload["model_weights"]["epoch"] == 50
+    assert list(tmp_path.iterdir()) == []
 
+    # Server /api/projects only lists Drive projects (no local server storage)
+    listing = client.get("/api/projects").json()
+    assert listing == {"drive": []}
+    assert client.get("/api/projects/local/anything.neuraula.json").status_code == 404
+
+    # Restoring the browser-stored exported payload reproduces exact predictions
     restored = client.post(
         "/api/session/restore",
         json={"graph": payload["graph"], "model_weights": payload["model_weights"]},

@@ -2568,11 +2568,18 @@ function cacheInLocalStorage(payload, isExecution = false) {
 function markGraphChanged() {
   const payload = buildConfigPayload();
   cacheInLocalStorage(payload, false);
+  const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-  setDriveStatus("Auto-saving...", "running");
+  if (!state.auth.signedIn) {
+    setDriveStatus(`Auto-Saved (Browser) · ${stamp}`, "ok");
+    return;
+  }
+
+  setDriveStatus("Syncing to Drive...", "running");
   if (state.autoSaveTimer) clearTimeout(state.autoSaveTimer);
   state.autoSaveTimer = setTimeout(async () => {
     const latest = buildConfigPayload();
+    cacheInLocalStorage(latest, false);
     try {
       const res = await api("/api/projects/autosave", "POST", {
         name: latest.name,
@@ -2580,9 +2587,9 @@ function markGraphChanged() {
         dataset_table: latest.dataset_table,
         ui_config: latest.ui_config,
       });
-      const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       setDriveStatus(
-        res.saved_to_drive ? `Drive Auto-Saved · ${stamp}` : `Auto-Saved · ${stamp}`,
+        res.saved_to_drive ? `Drive Auto-Saved · ${t}` : `Auto-Saved (Browser) · ${t}`,
         "ok"
       );
     } catch (_err) {
@@ -2598,7 +2605,7 @@ async function handleSaveNetExecutionState() {
 
   try {
     btnSaveWeights.disabled = true;
-    setDriveStatus("Saving Net State...", "running");
+    setDriveStatus(state.auth.signedIn ? "Saving to Drive..." : "Saving Net State...", "running");
     const res = await api("/api/projects/save-execution", "POST", {
       name,
       session_id: state.sessionId,
@@ -2607,6 +2614,9 @@ async function handleSaveNetExecutionState() {
       ui_config: currentUiConfig(),
     });
     state.sessionId = res.session_id;
+    if (res.exported_payload) {
+      cacheInLocalStorage(res.exported_payload, true);
+    }
     if (res.state) {
       state.sessionData = res.state;
       btnStep.disabled = false;
@@ -2617,26 +2627,12 @@ async function handleSaveNetExecutionState() {
     }
     const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     setDriveStatus(
-      res.saved_to_drive ? `Drive Net State Saved · ${stamp}` : `Net State Saved · ${stamp}`,
+      res.saved_to_drive ? `Drive Net State Saved · ${stamp}` : `Net State Saved (Browser) · ${stamp}`,
       "ok"
     );
   } catch (err) {
-    if (err.status === 404) {
-      // Graceful fallback if an older un-restarted server PID is still running
-      const fallback = {
-        ...buildConfigPayload(),
-        includes_weights: Boolean(state.sessionData?.model),
-        model_weights: state.sessionData?.model || null,
-      };
-      cacheInLocalStorage(fallback, true);
-      setDriveStatus("Net State Saved (Browser)", "ok");
-      showError(
-        "Saved net state in browser. Restart 'poetry run neuraula serve' once to load the new server & Drive endpoints."
-      );
-    } else {
-      setDriveStatus("Save Failed", "warn");
-      showError(err.message);
-    }
+    setDriveStatus("Save Failed", "warn");
+    showError(err.message);
   } finally {
     btnSaveWeights.disabled = false;
   }
@@ -2657,24 +2653,11 @@ async function handleGoogleAuthClick() {
     try {
       const status = await api("/api/auth/google/logout", "POST");
       updateAuthButtonUI(status);
-      setDriveStatus("Auto-Saved (Local)", "ok");
+      setDriveStatus("Auto-Saved (Browser)", "ok");
     } catch (err) {
       showError(err.message);
     }
     return;
-  }
-
-  // Ensure latest graph/config is flushed before OAuth popup syncs on login
-  try {
-    const latest = buildConfigPayload();
-    await api("/api/projects/autosave", "POST", {
-      name: latest.name,
-      graph: latest.graph,
-      dataset_table: latest.dataset_table,
-      ui_config: latest.ui_config,
-    });
-  } catch (_e) {
-    // Non-fatal
   }
 
   const w = 520;
@@ -2771,54 +2754,44 @@ async function openSavedProjectsModal() {
   driveModal.classList.remove("hidden");
 
   let html = "";
-  try {
-    const listing = await api("/api/projects");
-    if (listing.drive && listing.drive.length > 0) {
-      html += `<div class="section-label">Google Drive (${escapeHtml(state.auth.email || "Synced")})</div><div class="drive-file-list">`;
-      for (const item of listing.drive) {
-        const badge = item.includes_weights ? "Net Execution State (Weights)" : "Auto-Saved Graph & Config";
-        html += `
-          <div class="drive-file-row">
-            <div class="drive-file-meta">
-              <div class="drive-file-name">${escapeHtml(item.name)}</div>
-              <div class="drive-file-time">${badge} · ${item.saved_at ? new Date(item.saved_at).toLocaleString() : ""}</div>
+  if (state.auth.signedIn) {
+    try {
+      const listing = await api("/api/projects");
+      if (listing.drive && listing.drive.length > 0) {
+        html += `<div class="section-label">Google Drive (${escapeHtml(state.auth.email || "Synced")})</div><div class="drive-file-list">`;
+        for (const item of listing.drive) {
+          const badge = item.includes_weights ? "Net Execution State (Weights)" : "Auto-Saved Graph & Config";
+          html += `
+            <div class="drive-file-row">
+              <div class="drive-file-meta">
+                <div class="drive-file-name">${escapeHtml(item.name)}</div>
+                <div class="drive-file-time">${badge} · ${item.saved_at ? new Date(item.saved_at).toLocaleString() : ""}</div>
+              </div>
+              <button class="btn btn-primary btn-sm" data-proj-load="drive:${escapeHtml(item.id)}">Load</button>
             </div>
-            <button class="btn btn-primary btn-sm" data-proj-load="drive:${escapeHtml(item.id)}">Load</button>
-          </div>
-        `;
+          `;
+        }
+        html += `</div>`;
       }
-      html += `</div>`;
+    } catch (_e) {
+      // Non-fatal: still show browser saves below
     }
+  }
 
-    if (listing.local && listing.local.length > 0) {
-      html += `<div class="section-label" style="margin-top:6px;">Local Workspace Projects</div><div class="drive-file-list">`;
-      for (const item of listing.local) {
-        const badge = item.includes_weights ? "Net Execution State (Weights)" : "Auto-Saved Graph & Config";
-        html += `
-          <div class="drive-file-row">
-            <div class="drive-file-meta">
-              <div class="drive-file-name">${escapeHtml(item.name)}</div>
-              <div class="drive-file-time">${badge} · ${item.saved_at ? new Date(item.saved_at).toLocaleString() : ""}</div>
-            </div>
-            <button class="btn btn-secondary btn-sm" data-proj-load="local:${escapeHtml(item.id)}">Load</button>
-          </div>
-        `;
-      }
-      html += `</div>`;
-    }
-  } catch (_e) {
-    // Fallback to browser localStorage saves
+  try {
     const localRaw = localStorage.getItem("neuraula_local_saves");
     const entries = localRaw ? Object.entries(JSON.parse(localRaw)) : [];
+    entries.sort((a, b) => String(b[1]?.saved_at || "").localeCompare(String(a[1]?.saved_at || "")));
     if (entries.length > 0) {
-      html += `<div class="section-label">Browser Auto-Saves</div><div class="drive-file-list">`;
-      for (const [k, item] of entries.reverse()) {
-        const badge = item.includes_weights ? "Net Execution State" : "Auto-Saved Graph & Config";
+      html += `<div class="section-label" style="margin-top:6px;">Browser Storage</div><div class="drive-file-list">`;
+      for (const [k, item] of entries) {
+        const badge = item.includes_weights ? "Net Execution State (Weights)" : "Auto-Saved Graph & Config";
+        const when = item.saved_at ? ` · ${new Date(item.saved_at).toLocaleString()}` : "";
         html += `
           <div class="drive-file-row">
             <div class="drive-file-meta">
-              <div class="drive-file-name">${escapeHtml(k)}</div>
-              <div class="drive-file-time">${badge}</div>
+              <div class="drive-file-name">${escapeHtml(item.name || k)}</div>
+              <div class="drive-file-time">${badge}${when}</div>
             </div>
             <button class="btn btn-secondary btn-sm" data-browser-load="${escapeHtml(k)}">Load</button>
           </div>
@@ -2826,10 +2799,12 @@ async function openSavedProjectsModal() {
       }
       html += `</div>`;
     }
+  } catch (_e) {
+    // Ignore malformed storage
   }
 
   if (!html) {
-    html = `<p class="muted">No saved projects yet. Any edit you make is auto-saved automatically.</p>`;
+    html = `<p class="muted">No saved projects yet. Any edit is auto-saved to your browser${state.auth.signedIn ? " and Google Drive" : ""}.</p>`;
   }
 
   modalBody.innerHTML = html;
@@ -3002,17 +2977,37 @@ async function init() {
     .map((p) => `<option value="${p.id}">${escapeHtml(p.title)}</option>`)
     .join("");
 
-  // Restore last auto-saved state on reload if available (schema 1.1), otherwise load first preset
+  // Restore last auto-saved state from browser storage (or Google Drive if signed in), otherwise load first preset
   let restoredLatest = false;
   try {
-    const projs = await api("/api/projects");
-    if (projs.latest_autosave && projs.latest_autosave.schema_version === SCHEMA_VERSION) {
-      await restoreProjectPayload(projs.latest_autosave);
-      setDriveStatus("Auto-Restored", "ok");
-      restoredLatest = true;
+    const rawDraft = localStorage.getItem("neuraula_last_draft");
+    if (rawDraft) {
+      const draft = JSON.parse(rawDraft);
+      if (draft && draft.schema_version === SCHEMA_VERSION && draft.graph) {
+        await restoreProjectPayload(draft);
+        setDriveStatus(state.auth.signedIn ? "Auto-Restored (Browser/Drive)" : "Auto-Restored (Browser)", "ok");
+        restoredLatest = true;
+      }
     }
   } catch (_e) {
-    // Fallback to default preset
+    // Fallback below
+  }
+
+  if (!restoredLatest && state.auth.signedIn) {
+    try {
+      const projs = await api("/api/projects");
+      const firstDrive = (projs.drive || [])[0];
+      if (firstDrive) {
+        const data = await api(`/api/projects/drive/${encodeURIComponent(firstDrive.id)}`);
+        if (data && data.schema_version === SCHEMA_VERSION && data.graph) {
+          await restoreProjectPayload(data);
+          setDriveStatus("Auto-Restored (Drive)", "ok");
+          restoredLatest = true;
+        }
+      }
+    } catch (_e) {
+      // Fallback to default preset
+    }
   }
 
   if (!restoredLatest && state.presets.length) {
