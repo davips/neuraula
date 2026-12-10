@@ -740,19 +740,17 @@ function renderGraph() {
 }
 
 function renderFloatingCollapseButton() {
-  nodeLayer.querySelectorAll(".floating-collapse-btn").forEach((el) => el.remove());
+  graphStage.querySelectorAll(".floating-collapse-btn").forEach((el) => el.remove());
   const neuralSel = state.graph.nodes.filter(
     (n) => state.selectedNodeIds.has(n.id) && isNeuralType(n.type)
   );
   if (neuralSel.length < 2) return;
 
   const totalUnits = neuralSel.reduce((acc, n) => acc + getNodeUnits(n), 0);
-  let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
   for (const n of neuralSel) {
     const b = getNodeBounds(n.id);
-    minX = Math.min(minX, b.x);
     maxX = Math.max(maxX, b.x + b.w);
     minY = Math.min(minY, b.y);
   }
@@ -761,14 +759,14 @@ function renderFloatingCollapseButton() {
   btn.className = "floating-collapse-btn";
   btn.textContent = "−";
   btn.title = `Collapse ${neuralSel.length} selected neurons into 1 bag (${totalUnits})`;
-  btn.style.left = `${Math.round((minX + maxX) / 2)}px`;
-  btn.style.top = `${Math.max(26, Math.round(minY - 22))}px`;
+  btn.style.left = `${Math.round(maxX + 12)}px`;
+  btn.style.top = `${Math.max(8, Math.round(minY - 6))}px`;
   btn.addEventListener("mousedown", (ev) => ev.stopPropagation());
   btn.addEventListener("click", (ev) => {
     ev.stopPropagation();
     collapseSelectedNeurons(neuralSel);
   });
-  nodeLayer.appendChild(btn);
+  graphStage.appendChild(btn);
 }
 
 function getNodeBounds(nodeId) {

@@ -1172,28 +1172,26 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
 .floating-collapse-btn {
   position: absolute;
   pointer-events: auto;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  background: var(--panel-alt);
-  border: 1.5px solid var(--focus);
-  color: var(--text);
-  font-size: 14px;
+  background: var(--btn-pri-top);
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  font-size: 17px;
   font-weight: 800;
   line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transform: translate(-50%, -100%);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
-  z-index: 14;
-  transition: background 0.12s, transform 0.12s;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(96, 165, 250, 0.7);
+  z-index: 18;
+  transition: transform 0.12s, filter 0.12s;
 }
 .floating-collapse-btn:hover {
-  background: #2b6cb0;
-  color: #ffffff;
-  transform: translate(-50%, -100%) scale(1.1);
+  filter: brightness(1.15);
+  transform: scale(1.12);
 }
 
 .layer-stepper { display: flex; align-items: center; gap: 4px; }
