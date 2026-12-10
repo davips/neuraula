@@ -697,14 +697,14 @@ function verticalBezierPath(x1, y1, x2, y2) {
   return `M ${x1} ${y1} C ${x1} ${y1 + dir * dy}, ${x2} ${y2 - dir * dy}, ${x2} ${y2}`;
 }
 
-function getNeuronAnchors(nodeId, side) {
+function getNeuronAnchors(nodeId, side, maxStrands = 8) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
   if (!node) return [getPortPosition(nodeId, side)];
   const b = getNodeBounds(nodeId);
 
   if ((node.type === "dataset" || node.type === "pattern_bank") && side === "out") {
     const fCount = getDatasetFeatureCount(node);
-    const strands = Math.min(fCount, 6);
+    const strands = Math.min(fCount, maxStrands);
     const x = b.x + b.w;
     const pad = 12;
     const yStart = b.y + pad;
@@ -720,10 +720,10 @@ function getNeuronAnchors(nodeId, side) {
   const count = getNodeUnits(node);
   if (isNeuralType(node.type) && count > 1) {
     const x = side === "out" ? b.x + b.w : b.x;
-    const capPad = 25;
+    const capPad = 24;
     const yStart = b.y + capPad;
-    const yEnd = b.y + b.h - capPad;
-    const strands = Math.min(count, 7);
+    const yEnd = b.y + Math.max(capPad + 4, b.h - capPad);
+    const strands = Math.min(count, maxStrands);
     const anchors = [];
     for (let i = 0; i < strands; i++) {
       const t = strands === 1 ? 0.5 : i / (strands - 1);
@@ -865,8 +865,6 @@ function renderEdges() {
       (srcIsDataset && (dstIsNeural || dstNode.type === "pattern_matcher")) ||
       (involvesPatternMatcher && (srcIsNeural || dstIsNeural))
     ) {
-      const srcAnchors = getNeuronAnchors(edge.source, "out");
-      const dstAnchors = getNeuronAnchors(edge.target, "in");
       const mTotal = srcIsDataset
         ? getDatasetFeatureCount(srcNode)
         : srcIsNeural
@@ -875,6 +873,12 @@ function renderEdges() {
       const nTotal = dstIsNeural ? getNodeUnits(dstNode) : 1;
       const isFanIn = mTotal > 1 && nTotal === 1;
       const isFanOut = mTotal === 1 && nTotal > 1;
+      // Keep strands symmetric from top to bottom without ever dropping end anchors
+      const denseBus = mTotal > 1 && nTotal > 1 && mTotal * nTotal > 36;
+      const maxStrands = denseBus ? 5 : 8;
+      const sList = getNeuronAnchors(edge.source, "out", maxStrands);
+      const dList = getNeuronAnchors(edge.target, "in", maxStrands);
+
       const layerMap = state.sessionData?.meta?.node_layer_map || null;
       const offsetMap = state.sessionData?.meta?.node_unit_offset || {};
       const srcLayerIdx = layerMap
@@ -883,7 +887,7 @@ function renderEdges() {
       const dstLayerIdx = layerMap
         ? (Object.prototype.hasOwnProperty.call(layerMap, dstNode.id) ? layerMap[dstNode.id] : -1)
         : (dstIsNeural ? getLayerIndexInMlp(dstNode.id) : -1);
-      const wMat =
+      const rawWMat =
         (srcIsNeural || srcIsDataset) &&
         dstIsNeural &&
         mlpWeights &&
@@ -894,6 +898,13 @@ function renderEdges() {
           : null;
       const srcOffset = offsetMap[srcNode.id] ?? 0;
       const dstOffset = offsetMap[dstNode.id] ?? 0;
+      // Only apply live weight colors when compiled weight matrix covers current unit counts
+      const wMat =
+        rawWMat &&
+        rawWMat.length >= srcOffset + mTotal &&
+        (rawWMat[0]?.length ?? 0) >= dstOffset + nTotal
+          ? rawWMat
+          : null;
       const flatSom =
         somWeights && srcNode.type === "pattern_matcher" && dstIsNeural ? somWeights.flat() : null;
 
@@ -903,10 +914,6 @@ function renderEdges() {
         env.setAttribute("class", "edge-envelope");
         g.appendChild(env);
       }
-
-      const denseBus = srcAnchors.length * dstAnchors.length > 36;
-      const sList = denseBus ? srcAnchors.filter((_, i) => i % 2 === 0) : srcAnchors;
-      const dList = denseBus ? dstAnchors.filter((_, j) => j % 2 === 0) : dstAnchors;
 
       sList.forEach((a1, si) => {
         const srcUnitIdx =
@@ -2600,11 +2607,11 @@ function cacheInLocalStorage(payload, isExecution = false) {
 
 function markGraphChanged() {
   const payload = buildConfigPayload();
-  cacheInLocalStorage(payload, false);
   const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
   if (!state.auth.signedIn) {
-    setDriveStatus(`Auto-Saved (Browser) · ${stamp}`, "ok");
+    cacheInLocalStorage(payload, false);
+    setDriveStatus(`Auto-Saved · ${stamp}`, "ok");
     return;
   }
 
@@ -2612,7 +2619,6 @@ function markGraphChanged() {
   if (state.autoSaveTimer) clearTimeout(state.autoSaveTimer);
   state.autoSaveTimer = setTimeout(async () => {
     const latest = buildConfigPayload();
-    cacheInLocalStorage(latest, false);
     try {
       const res = await api("/api/projects/autosave", "POST", {
         name: latest.name,
@@ -2622,11 +2628,11 @@ function markGraphChanged() {
       });
       const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       setDriveStatus(
-        res.saved_to_drive ? `Drive Auto-Saved · ${t}` : `Auto-Saved (Browser) · ${t}`,
-        "ok"
+        res.saved_to_drive ? `Drive Auto-Saved · ${t}` : "Drive Sync Failed",
+        res.saved_to_drive ? "ok" : "warn"
       );
     } catch (_err) {
-      setDriveStatus("Auto-Saved (Browser)", "ok");
+      setDriveStatus("Drive Sync Failed", "warn");
     }
   }, 320);
 }
@@ -2647,7 +2653,7 @@ async function handleSaveNetExecutionState() {
       ui_config: currentUiConfig(),
     });
     state.sessionId = res.session_id;
-    if (res.exported_payload) {
+    if (!state.auth.signedIn && res.exported_payload) {
       cacheInLocalStorage(res.exported_payload, true);
     }
     if (res.state) {
@@ -2659,10 +2665,14 @@ async function handleSaveNetExecutionState() {
       renderVisualization(res.state);
     }
     const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    setDriveStatus(
-      res.saved_to_drive ? `Drive Net State Saved · ${stamp}` : `Net State Saved (Browser) · ${stamp}`,
-      "ok"
-    );
+    if (state.auth.signedIn) {
+      setDriveStatus(
+        res.saved_to_drive ? `Drive Net State Saved · ${stamp}` : "Drive Save Failed",
+        res.saved_to_drive ? "ok" : "warn"
+      );
+    } else {
+      setDriveStatus(`Net State Saved · ${stamp}`, "ok");
+    }
   } catch (err) {
     setDriveStatus("Save Failed", "warn");
     showError(err.message);
@@ -2686,7 +2696,7 @@ async function handleGoogleAuthClick() {
     try {
       const status = await api("/api/auth/google/logout", "POST");
       updateAuthButtonUI(status);
-      setDriveStatus("Auto-Saved (Browser)", "ok");
+      setDriveStatus("Auto-Saved", "ok");
     } catch (err) {
       showError(err.message);
     }
@@ -2807,37 +2817,39 @@ async function openSavedProjectsModal() {
         html += `</div>`;
       }
     } catch (_e) {
-      // Non-fatal: still show browser saves below
+      html = `<p class="muted">Could not load Google Drive projects.</p>`;
     }
-  }
-
-  try {
-    const localRaw = localStorage.getItem("neuraula_local_saves");
-    const entries = localRaw ? Object.entries(JSON.parse(localRaw)) : [];
-    entries.sort((a, b) => String(b[1]?.saved_at || "").localeCompare(String(a[1]?.saved_at || "")));
-    if (entries.length > 0) {
-      html += `<div class="section-label" style="margin-top:6px;">Browser Storage</div><div class="drive-file-list">`;
-      for (const [k, item] of entries) {
-        const badge = item.includes_weights ? "Net Execution State (Weights)" : "Auto-Saved Graph & Config";
-        const when = item.saved_at ? ` · ${new Date(item.saved_at).toLocaleString()}` : "";
-        html += `
-          <div class="drive-file-row">
-            <div class="drive-file-meta">
-              <div class="drive-file-name">${escapeHtml(item.name || k)}</div>
-              <div class="drive-file-time">${badge}${when}</div>
+    if (!html) {
+      html = `<p class="muted">No saved projects in Google Drive yet.</p>`;
+    }
+  } else {
+    try {
+      const localRaw = localStorage.getItem("neuraula_local_saves");
+      const entries = localRaw ? Object.entries(JSON.parse(localRaw)) : [];
+      entries.sort((a, b) => String(b[1]?.saved_at || "").localeCompare(String(a[1]?.saved_at || "")));
+      if (entries.length > 0) {
+        html += `<div class="section-label">Browser Storage</div><div class="drive-file-list">`;
+        for (const [k, item] of entries) {
+          const badge = item.includes_weights ? "Net Execution State (Weights)" : "Auto-Saved Graph & Config";
+          const when = item.saved_at ? ` · ${new Date(item.saved_at).toLocaleString()}` : "";
+          html += `
+            <div class="drive-file-row">
+              <div class="drive-file-meta">
+                <div class="drive-file-name">${escapeHtml(item.name || k)}</div>
+                <div class="drive-file-time">${badge}${when}</div>
+              </div>
+              <button class="btn btn-secondary btn-sm" data-browser-load="${escapeHtml(k)}">Load</button>
             </div>
-            <button class="btn btn-secondary btn-sm" data-browser-load="${escapeHtml(k)}">Load</button>
-          </div>
-        `;
+          `;
+        }
+        html += `</div>`;
       }
-      html += `</div>`;
+    } catch (_e) {
+      // Ignore malformed storage
     }
-  } catch (_e) {
-    // Ignore malformed storage
-  }
-
-  if (!html) {
-    html = `<p class="muted">No saved projects yet. Any edit is auto-saved to your browser${state.auth.signedIn ? " and Google Drive" : ""}.</p>`;
+    if (!html) {
+      html = `<p class="muted">No saved projects in browser storage yet.</p>`;
+    }
   }
 
   modalBody.innerHTML = html;
@@ -3010,23 +3022,9 @@ async function init() {
     .map((p) => `<option value="${p.id}">${escapeHtml(p.title)}</option>`)
     .join("");
 
-  // Restore last auto-saved state from browser storage (or Google Drive if signed in), otherwise load first preset
+  // Restore last auto-saved state strictly from Google Drive (when signed in) or browser storage (when signed out)
   let restoredLatest = false;
-  try {
-    const rawDraft = localStorage.getItem("neuraula_last_draft");
-    if (rawDraft) {
-      const draft = JSON.parse(rawDraft);
-      if (draft && draft.schema_version === SCHEMA_VERSION && draft.graph) {
-        await restoreProjectPayload(draft);
-        setDriveStatus(state.auth.signedIn ? "Auto-Restored (Browser/Drive)" : "Auto-Restored (Browser)", "ok");
-        restoredLatest = true;
-      }
-    }
-  } catch (_e) {
-    // Fallback below
-  }
-
-  if (!restoredLatest && state.auth.signedIn) {
+  if (state.auth.signedIn) {
     try {
       const projs = await api("/api/projects");
       const firstDrive = (projs.drive || [])[0];
@@ -3034,7 +3032,21 @@ async function init() {
         const data = await api(`/api/projects/drive/${encodeURIComponent(firstDrive.id)}`);
         if (data && data.schema_version === SCHEMA_VERSION && data.graph) {
           await restoreProjectPayload(data);
-          setDriveStatus("Auto-Restored (Drive)", "ok");
+          setDriveStatus("Drive Auto-Restored", "ok");
+          restoredLatest = true;
+        }
+      }
+    } catch (_e) {
+      // Fallback to default preset
+    }
+  } else {
+    try {
+      const rawDraft = localStorage.getItem("neuraula_last_draft");
+      if (rawDraft) {
+        const draft = JSON.parse(rawDraft);
+        if (draft && draft.schema_version === SCHEMA_VERSION && draft.graph) {
+          await restoreProjectPayload(draft);
+          setDriveStatus("Auto-Restored", "ok");
           restoredLatest = true;
         }
       }
