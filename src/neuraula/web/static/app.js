@@ -740,33 +740,49 @@ function renderGraph() {
 }
 
 function renderFloatingCollapseButton() {
-  graphStage.querySelectorAll(".floating-collapse-btn").forEach((el) => el.remove());
-  const neuralSel = state.graph.nodes.filter(
-    (n) => state.selectedNodeIds.has(n.id) && isNeuralType(n.type)
-  );
-  if (neuralSel.length < 2) return;
+  graphStage.querySelectorAll(".floating-selection-actions, .floating-collapse-btn").forEach((el) => el.remove());
+  const selectedNodes = state.graph.nodes.filter((n) => state.selectedNodeIds.has(n.id));
+  if (selectedNodes.length < 2) return;
 
-  const totalUnits = neuralSel.reduce((acc, n) => acc + getNodeUnits(n), 0);
+  const neuralSel = selectedNodes.filter((n) => isNeuralType(n.type));
   let maxX = -Infinity;
   let minY = Infinity;
-  for (const n of neuralSel) {
+  for (const n of selectedNodes) {
     const b = getNodeBounds(n.id);
     maxX = Math.max(maxX, b.x + b.w);
     minY = Math.min(minY, b.y);
   }
 
-  const btn = document.createElement("button");
-  btn.className = "floating-collapse-btn";
-  btn.textContent = "−";
-  btn.title = `Collapse ${neuralSel.length} selected neurons into 1 bag (${totalUnits})`;
-  btn.style.left = `${Math.round(maxX + 12)}px`;
-  btn.style.top = `${Math.max(8, Math.round(minY - 6))}px`;
-  btn.addEventListener("mousedown", (ev) => ev.stopPropagation());
-  btn.addEventListener("click", (ev) => {
+  const actions = document.createElement("div");
+  actions.className = "floating-selection-actions";
+  actions.style.left = `${Math.round(maxX + 12)}px`;
+  actions.style.top = `${Math.max(8, Math.round(minY - 6))}px`;
+  actions.addEventListener("mousedown", (ev) => ev.stopPropagation());
+
+  if (neuralSel.length >= 2) {
+    const totalUnits = neuralSel.reduce((acc, n) => acc + getNodeUnits(n), 0);
+    const collapseBtn = document.createElement("button");
+    collapseBtn.className = "floating-collapse-btn";
+    collapseBtn.textContent = "−";
+    collapseBtn.title = `Collapse ${neuralSel.length} selected neurons into 1 bag (${totalUnits})`;
+    collapseBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      collapseSelectedNeurons(neuralSel);
+    });
+    actions.appendChild(collapseBtn);
+  }
+
+  const deleteBtn = document.createElement("button");
+  deleteBtn.className = "floating-delete-btn";
+  deleteBtn.textContent = "×";
+  deleteBtn.title = `Delete ${selectedNodes.length} selected nodes`;
+  deleteBtn.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    collapseSelectedNeurons(neuralSel);
+    deleteNodes(selectedNodes.map((n) => n.id));
   });
-  graphStage.appendChild(btn);
+  actions.appendChild(deleteBtn);
+
+  graphStage.appendChild(actions);
 }
 
 function getNodeBounds(nodeId) {

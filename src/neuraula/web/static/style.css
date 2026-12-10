@@ -817,18 +817,18 @@ html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
   transition: opacity 0.1s ease 0s, visibility 0s linear 0s;
 }
 .edge-delete-bg {
-  fill: var(--badge-bg);
-  stroke: var(--border-strong);
-  stroke-width: 1.4;
+  fill: #eab308;
+  stroke: #fef08a;
+  stroke-width: 1.5;
   transition: fill 0.12s, stroke 0.12s;
 }
 .edge-delete-btn:hover .edge-delete-bg {
-  fill: #9b2c2c;
-  stroke: #e57373;
+  fill: #dc2626;
+  stroke: #fca5a5;
 }
 .edge-delete-text {
-  fill: var(--badge-text);
-  font-size: 11px;
+  fill: #111827;
+  font-size: 12px;
   font-weight: 800;
   text-anchor: middle;
   dominant-baseline: central;
@@ -913,14 +913,18 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
 .node-delete {
   background: transparent;
   border: none;
-  color: inherit;
+  color: #eab308;
   cursor: pointer;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 800;
   line-height: 1;
   padding: 0 2px;
+  transition: color 0.12s, transform 0.12s;
 }
-.node-delete:hover { color: var(--danger); }
+.node-delete:hover {
+  color: #ef4444;
+  transform: scale(1.15);
+}
 
 .node-body {
   padding: 6px 8px;
@@ -1137,14 +1141,12 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
 .soma-delete,
 .soma-expand {
   position: absolute;
-  top: -8px;
-  width: 18px;
-  height: 18px;
+  top: -12px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  background: var(--panel-alt);
-  border: 1.5px solid var(--border-strong);
-  color: var(--text);
-  font-size: 11.5px;
+  border: 2px solid #ffffff;
+  font-size: 16px;
   font-weight: 800;
   line-height: 1;
   cursor: pointer;
@@ -1153,44 +1155,81 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   justify-content: center;
   opacity: 0;
   visibility: hidden;
-  transition: opacity 0.14s ease 0.25s, visibility 0s linear 0.39s, background 0.14s;
-  z-index: 10;
+  transition: opacity 0.14s ease 0.25s, visibility 0s linear 0.39s, background 0.14s, transform 0.12s;
+  z-index: 18;
 }
-.soma-delete { right: -8px; }
-.soma-expand { left: -8px; }
+.soma-delete {
+  right: -12px;
+  background: #eab308;
+  color: #111827;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(234, 179, 8, 0.55);
+}
+.soma-expand {
+  left: -12px;
+  background: var(--btn-pri-top);
+  color: #ffffff;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(96, 165, 250, 0.7);
+}
 .graph-node:hover .soma-delete,
 .soma-delete:hover,
 .graph-node:hover .soma-expand,
 .soma-expand:hover {
   opacity: 1;
   visibility: visible;
-  transition: opacity 0.1s ease 0s, visibility 0s linear 0s, background 0.14s;
+  transition: opacity 0.1s ease 0s, visibility 0s linear 0s, background 0.14s, transform 0.12s;
 }
-.soma-delete:hover { background: #9b2c2c; color: #ffffff; border-color: #e57373; }
-.soma-expand:hover { background: #2b6cb0; color: #ffffff; border-color: #63b3ed; }
+.soma-delete:hover {
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(239, 68, 68, 0.7);
+  transform: scale(1.12);
+}
+.soma-expand:hover {
+  filter: brightness(1.15);
+  transform: scale(1.12);
+}
 
-.floating-collapse-btn {
+.floating-selection-actions {
   position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 18;
   pointer-events: auto;
+}
+.floating-collapse-btn,
+.floating-delete-btn {
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: var(--btn-pri-top);
   border: 2px solid #ffffff;
-  color: #ffffff;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 800;
   line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: transform 0.12s, filter 0.12s, background 0.12s;
+}
+.floating-collapse-btn {
+  background: var(--btn-pri-top);
+  color: #ffffff;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(96, 165, 250, 0.7);
-  z-index: 18;
-  transition: transform 0.12s, filter 0.12s;
 }
 .floating-collapse-btn:hover {
   filter: brightness(1.15);
+  transform: scale(1.12);
+}
+.floating-delete-btn {
+  background: #eab308;
+  color: #111827;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(234, 179, 8, 0.55);
+}
+.floating-delete-btn:hover {
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(239, 68, 68, 0.7);
   transform: scale(1.12);
 }
 
