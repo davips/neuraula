@@ -322,8 +322,24 @@ function activationStyle(val) {
   return `background: rgb(${r}, ${g}, ${b}); box-shadow: 0 0 10px rgba(${r}, ${g}, ${b}, 0.75);`;
 }
 
+function weightVisualStyle(wv) {
+  const mag = Math.min(1, Math.abs(wv) / 2.5);
+  const color = wv >= 0 ? "#10b981" : "#f43f5e";
+  const opacity = 0.25 + 0.75 * mag;
+  const width = 0.9 + 2.2 * mag;
+  const rgba =
+    wv >= 0
+      ? `rgba(16, 185, 129, ${opacity.toFixed(2)})`
+      : `rgba(244, 63, 94, ${opacity.toFixed(2)})`;
+  return { color, opacity, width, rgba };
+}
+
 function getLayerIndexInMlp(nodeId) {
   if (state.sessionData?.kind !== "mlp") return -1;
+  const layerMap = state.sessionData?.meta?.node_layer_map;
+  if (layerMap && Object.prototype.hasOwnProperty.call(layerMap, nodeId)) {
+    return layerMap[nodeId];
+  }
   const ds = state.graph.nodes.find((n) => n.type === "dataset" || n.type === "pattern_bank");
   if (!ds) return -1;
   const depth = { [ds.id]: 0 };
@@ -354,8 +370,12 @@ function getNodeActivityMean(node) {
   if (!m) return null;
   if (kind === "mlp") {
     const idx = getLayerIndexInMlp(node.id);
-    const acts = idx >= 0 && m.neuron_activations ? m.neuron_activations[idx] || [] : [];
-    return acts.length ? acts.reduce((a, b) => a + b, 0) / acts.length : null;
+    const allActs = idx >= 0 && m.neuron_activations ? m.neuron_activations[idx] || [] : [];
+    const offset = state.sessionData?.meta?.node_unit_offset?.[node.id] ?? 0;
+    const units = getNodeUnits(node);
+    const acts = allActs.slice(offset, offset + units);
+    const slice = acts.length ? acts : allActs;
+    return slice.length ? slice.reduce((a, b) => a + b, 0) / slice.length : null;
   }
   if (kind === "hopfield" && Array.isArray(m.state)) {
     return m.state.reduce((a, b) => a + b, 0) / Math.max(1, m.state.length);
@@ -855,11 +875,25 @@ function renderEdges() {
       const nTotal = dstIsNeural ? getNodeUnits(dstNode) : 1;
       const isFanIn = mTotal > 1 && nTotal === 1;
       const isFanOut = mTotal === 1 && nTotal > 1;
-      const srcLayerIdx = srcIsDataset ? 0 : srcIsNeural ? getLayerIndexInMlp(srcNode.id) : -1;
+      const layerMap = state.sessionData?.meta?.node_layer_map || null;
+      const offsetMap = state.sessionData?.meta?.node_unit_offset || {};
+      const srcLayerIdx = layerMap
+        ? (Object.prototype.hasOwnProperty.call(layerMap, srcNode.id) ? layerMap[srcNode.id] : -1)
+        : (srcIsDataset ? 0 : srcIsNeural ? getLayerIndexInMlp(srcNode.id) : -1);
+      const dstLayerIdx = layerMap
+        ? (Object.prototype.hasOwnProperty.call(layerMap, dstNode.id) ? layerMap[dstNode.id] : -1)
+        : (dstIsNeural ? getLayerIndexInMlp(dstNode.id) : -1);
       const wMat =
-        (srcIsNeural || srcIsDataset) && dstIsNeural && mlpWeights && srcLayerIdx >= 0 && mlpWeights[srcLayerIdx]
+        (srcIsNeural || srcIsDataset) &&
+        dstIsNeural &&
+        mlpWeights &&
+        srcLayerIdx >= 0 &&
+        dstLayerIdx === srcLayerIdx + 1 &&
+        mlpWeights[srcLayerIdx]
           ? mlpWeights[srcLayerIdx]
           : null;
+      const srcOffset = offsetMap[srcNode.id] ?? 0;
+      const dstOffset = offsetMap[dstNode.id] ?? 0;
       const flatSom =
         somWeights && srcNode.type === "pattern_matcher" && dstIsNeural ? somWeights.flat() : null;
 
@@ -875,7 +909,15 @@ function renderEdges() {
       const dList = denseBus ? dstAnchors.filter((_, j) => j % 2 === 0) : dstAnchors;
 
       sList.forEach((a1, si) => {
+        const srcUnitIdx =
+          sList.length === 1
+            ? 0
+            : Math.min(mTotal - 1, Math.round((si / (sList.length - 1)) * (mTotal - 1)));
         dList.forEach((a2, di) => {
+          const dstUnitIdx =
+            dList.length === 1
+              ? 0
+              : Math.min(nTotal - 1, Math.round((di / (dList.length - 1)) * (nTotal - 1)));
           const strand = document.createElementNS("http://www.w3.org/2000/svg", "path");
           strand.setAttribute("d", bezierPath(a1.x, a1.y, a2.x, a2.y));
           strand.setAttribute("class", "edge-strand");
@@ -900,14 +942,14 @@ function renderEdges() {
           let opacity = denseBus ? 0.42 : isFanIn || isFanOut ? 0.82 : 0.6;
           let width = isFanIn || isFanOut ? 1.9 : 1.45;
 
-          if (wMat && wMat[si] && wMat[si][di] != null) {
-            const wv = wMat[si][di];
-            const mag = Math.min(1, Math.abs(wv) / 2.5);
-            color = wv >= 0 ? "#10b981" : "#f43f5e";
-            opacity = 0.35 + 0.65 * mag;
-            width = 1.1 + 2.2 * mag;
-          } else if (flatSom && flatSom[di]) {
-            const vec = flatSom[di];
+          const rowW = wMat ? wMat[srcOffset + srcUnitIdx] : null;
+          if (rowW && rowW[dstOffset + dstUnitIdx] != null) {
+            const ws = weightVisualStyle(rowW[dstOffset + dstUnitIdx]);
+            color = ws.color;
+            opacity = ws.opacity;
+            width = ws.width;
+          } else if (flatSom && flatSom[dstUnitIdx]) {
+            const vec = flatSom[dstUnitIdx];
             const mag = Math.min(1, Math.hypot(...vec) / 1.7);
             opacity = 0.38 + 0.55 * mag;
             width = 1.2 + 1.6 * mag;
@@ -935,20 +977,7 @@ function renderEdges() {
 
       addRewireHandles();
 
-      const labelText =
-        mTotal * nTotal > 1
-          ? involvesPatternMatcher
-            ? isFanIn
-              ? `${mTotal}→1`
-              : isFanOut
-                ? `1→${nTotal}`
-                : `${mTotal}×${nTotal}`
-            : isFanIn
-              ? `FC · ${mTotal}→1`
-              : isFanOut
-                ? `FC · 1→${nTotal}`
-                : `FC · ${mTotal}×${nTotal}`
-          : "×";
+      const labelText = mTotal * nTotal > 1 ? `${mTotal}×${nTotal}` : "×";
       const bw = mTotal * nTotal > 1 ? labelText.length * 6.5 + 14 : 20;
       const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
       badge.setAttribute("class", "edge-badge");
@@ -2224,12 +2253,9 @@ function renderMlpViz(data) {
     for (let i = 0; i < coords[li].length; i++) {
       for (let j = 0; j < coords[li + 1].length; j++) {
         const wv = wMat[i]?.[j] ?? 0;
-        const mag = Math.min(1, Math.abs(wv) / 2.5);
-        nctx.strokeStyle =
-          wv >= 0
-            ? `rgba(16, 185, 129, ${0.22 + 0.75 * mag})`
-            : `rgba(244, 63, 94, ${0.22 + 0.75 * mag})`;
-        nctx.lineWidth = 0.8 + mag * 2.2;
+        const ws = weightVisualStyle(wv);
+        nctx.strokeStyle = ws.rgba;
+        nctx.lineWidth = ws.width;
         nctx.beginPath();
         nctx.moveTo(coords[li][i].x, coords[li][i].y);
         nctx.lineTo(coords[li + 1][j].x, coords[li + 1][j].y);

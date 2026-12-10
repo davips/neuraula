@@ -728,12 +728,22 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         )
     )
 
+    node_layer_map: dict[str, int] = {}
+    node_unit_offset: dict[str, int] = {}
+
     if first_is_passthrough:
         layer_sizes.append(X.shape[1])
+        offset = 0
+        for n in first_grp:
+            node_layer_map[n.id] = 0
+            node_unit_offset[n.id] = offset
+            offset += effective_units(n)
         compute_depths = sorted_depths[1:]
     else:
         # Dataset itself supplies X.shape[1] input features directly into Layer 1!
         layer_sizes.append(int(X.shape[1]))
+        node_layer_map[data_node.id] = 0
+        node_unit_offset[data_node.id] = 0
         compute_depths = sorted_depths
 
     if not compute_depths:
@@ -747,6 +757,12 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         units = sum(effective_units(n) for n in grp)
         if is_last:
             units = max(1, y.shape[1] if y is not None else 1)
+        layer_idx = c_idx + 1
+        offset = 0
+        for n in grp:
+            node_layer_map[n.id] = layer_idx
+            node_unit_offset[n.id] = offset
+            offset += effective_units(n)
         if not backprops:
             for n in grp:
                 if "learning_rate" in n.params:
@@ -777,7 +793,12 @@ def compile_graph(spec: GraphSpec) -> GraphSession:
         X=X,
         y=y,
         dataset_table=ds_table,
-        meta={"dataset": ds_name, "name": spec.name},
+        meta={
+            "dataset": ds_name,
+            "name": spec.name,
+            "node_layer_map": node_layer_map,
+            "node_unit_offset": node_unit_offset,
+        },
     )
 
 
