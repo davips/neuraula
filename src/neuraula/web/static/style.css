@@ -817,8 +817,8 @@ html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
   transition: opacity 0.1s ease 0s, visibility 0s linear 0s;
 }
 .edge-delete-bg {
-  fill: #eab308;
-  stroke: #fef08a;
+  fill: var(--btn-pri-top);
+  stroke: #ffffff;
   stroke-width: 1.5;
   transition: fill 0.12s, stroke 0.12s;
 }
@@ -827,9 +827,9 @@ html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
   stroke: #fca5a5;
 }
 .edge-delete-text {
-  fill: #111827;
-  font-size: 12px;
-  font-weight: 800;
+  fill: #ffffff;
+  font-size: 14px;
+  font-weight: 900;
   text-anchor: middle;
   dominant-baseline: central;
 }
@@ -913,10 +913,10 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
 .node-delete {
   background: transparent;
   border: none;
-  color: #eab308;
+  color: var(--btn-pri-top);
   cursor: pointer;
-  font-size: 15px;
-  font-weight: 800;
+  font-size: 17px;
+  font-weight: 900;
   line-height: 1;
   padding: 0 2px;
   transition: color 0.12s, transform 0.12s;
@@ -1146,8 +1146,8 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   height: 26px;
   border-radius: 50%;
   border: 2px solid #ffffff;
-  font-size: 16px;
-  font-weight: 800;
+  font-size: 19px;
+  font-weight: 900;
   line-height: 1;
   cursor: pointer;
   display: flex;
@@ -1160,9 +1160,9 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
 }
 .soma-delete {
   right: -12px;
-  background: #eab308;
-  color: #111827;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(234, 179, 8, 0.55);
+  background: var(--btn-pri-top);
+  color: #ffffff;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(96, 165, 250, 0.7);
 }
 .soma-expand {
   left: -12px;
@@ -1203,8 +1203,8 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   height: 26px;
   border-radius: 50%;
   border: 2px solid #ffffff;
-  font-size: 16px;
-  font-weight: 800;
+  font-size: 19px;
+  font-weight: 900;
   line-height: 1;
   display: flex;
   align-items: center;
@@ -1222,9 +1222,9 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   transform: scale(1.12);
 }
 .floating-delete-btn {
-  background: #eab308;
-  color: #111827;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(234, 179, 8, 0.55);
+  background: var(--btn-pri-top);
+  color: #ffffff;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55), 0 0 0 2px rgba(96, 165, 250, 0.7);
 }
 .floating-delete-btn:hover {
   background: #dc2626;
