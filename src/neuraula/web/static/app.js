@@ -951,14 +951,13 @@ function renderEdges() {
           let opacity = denseBus ? 0.42 : isFanIn || isFanOut ? 0.82 : 0.6;
           let width = isFanIn || isFanOut ? 1.9 : 1.45;
 
-          const isSingleConnection = mTotal === 1 && nTotal === 1;
-          const rowW = isSingleConnection && wMat ? wMat[srcOffset + srcUnitIdx] : null;
+          const rowW = wMat ? wMat[srcOffset + srcUnitIdx] : null;
           if (rowW && rowW[dstOffset + dstUnitIdx] != null) {
             const ws = weightVisualStyle(rowW[dstOffset + dstUnitIdx]);
             color = ws.color;
             opacity = ws.opacity;
             width = ws.width;
-          } else if (isSingleConnection && flatSom && flatSom[dstUnitIdx]) {
+          } else if (flatSom && flatSom[dstUnitIdx]) {
             const vec = flatSom[dstUnitIdx];
             const mag = Math.min(1, Math.hypot(...vec) / 1.7);
             opacity = 0.38 + 0.55 * mag;
