@@ -404,7 +404,7 @@ function renderDatasetCardPreview(node) {
   }
 
   const maxCols = 4;
-  const maxRows = 3;
+  const maxRows = 4;
   const totalCols = tbl.columns.length;
   const totalRows = tbl.rows.length;
   const shownCols = tbl.columns.slice(0, maxCols);
@@ -759,6 +759,24 @@ function renderEdges() {
     const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
     g.setAttribute("class", "edge-group" + (edge.id === state.selectedEdgeId ? " edge-selected" : ""));
 
+    const appendDeleteBtn = (dx, dy) => {
+      const del = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      del.setAttribute("class", "edge-delete-btn");
+      del.innerHTML = `
+        <title>Delete connection</title>
+        <circle class="edge-delete-bg" cx="${dx}" cy="${dy}" r="9" />
+        <text class="edge-delete-text" x="${dx}" y="${dy}">×</text>
+      `;
+      del.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
+        if (state.selectedEdgeId === edge.id) state.selectedEdgeId = null;
+        renderGraph();
+        markGraphChanged();
+      });
+      g.appendChild(del);
+    };
+
     // Self-recurrent loop on any Neuron / Neuron Bag
     if (edge.source === edge.target) {
       const b = getNodeBounds(srcNode.id);
@@ -777,22 +795,30 @@ function renderEdges() {
       strand.setAttribute("marker-end", "url(#arrow)");
       g.appendChild(strand);
 
+      const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      hit.setAttribute("d", loopD);
+      hit.setAttribute("class", "edge-hit");
+      hit.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.selectedEdgeId = edge.id;
+        state.selectedNodeIds.clear();
+        updateSelectionHighlights();
+        renderEdges();
+        renderInspector();
+      });
+      g.appendChild(hit);
+
       const midX = b.x + b.w / 2;
       const midY = b.y - 31;
       const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
       badge.setAttribute("class", "edge-badge");
       badge.innerHTML = `
-        <title>Recurrent synaptic feedback loop (click to remove)</title>
+        <title>Recurrent synaptic feedback loop</title>
         <rect class="edge-badge-bg" x="${midX - 26}" y="${midY - 9}" width="52" height="18" rx="9" />
         <text class="edge-badge-text" x="${midX}" y="${midY}">↻ Loop</text>
       `;
-      badge.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
-        renderEdges();
-        markGraphChanged();
-      });
       g.appendChild(badge);
+      appendDeleteBtn(midX + 36, midY);
       edgeLayer.appendChild(g);
       continue;
     }
@@ -816,48 +842,6 @@ function renderEdges() {
     }
     const midX = (p1Center.x + p2Center.x) / 2;
     const midY = (p1Center.y + p2Center.y) / 2;
-
-    const addRewireHandles = () => {
-      const dx = p2Center.x - p1Center.x;
-      const dy = p2Center.y - p1Center.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const off = Math.min(20, Math.max(12, len * 0.18));
-      const sx = p1Center.x + (dx / len) * off;
-      const sy = p1Center.y + (dy / len) * off;
-      const tx = p2Center.x - (dx / len) * off;
-      const ty = p2Center.y - (dy / len) * off;
-
-      const makeHandle = (hx, hy, mode, anchorNodeId, title) => {
-        const hg = document.createElementNS("http://www.w3.org/2000/svg", "g");
-        hg.setAttribute("class", "edge-handle-group");
-        hg.innerHTML = `
-          <title>${title}</title>
-          <circle class="edge-handle-hit" cx="${hx}" cy="${hy}" r="18" />
-          <circle class="edge-handle-vis" cx="${hx}" cy="${hy}" r="5" />
-        `;
-        hg.addEventListener("mousedown", (ev) => {
-          ev.stopPropagation();
-          ev.preventDefault();
-          startWiring({ mode, anchorNodeId, edgeId: edge.id });
-        });
-        g.appendChild(hg);
-      };
-
-      makeHandle(
-        sx,
-        sy,
-        "rewire-source",
-        edge.target,
-        "Connection origin handle — drag to move source to another block"
-      );
-      makeHandle(
-        tx,
-        ty,
-        "rewire-target",
-        edge.source,
-        "Connection tip handle — drag to move destination to another block"
-      );
-    };
 
     // Draw multi-strand synaptic bundles for Dataset->Bag, Bag->Bag, and Bag<->PatternMatcher!
     if (
@@ -982,32 +966,29 @@ function renderEdges() {
       });
       g.appendChild(hit);
 
-      addRewireHandles();
-
-      const labelText =
-        mTotal * nTotal > 1
-          ? nTotal === 1
-            ? `${mTotal}`
-            : mTotal === 1
-              ? `${nTotal}`
-              : `${mTotal}×${nTotal}`
-          : "×";
-      const bw = mTotal * nTotal > 1 ? labelText.length * 6.5 + 14 : 20;
-      const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      badge.setAttribute("class", "edge-badge");
-      badge.innerHTML = `
-        <title>Click to delete connection</title>
-        <rect class="edge-badge-bg" x="${midX - bw / 2}" y="${midY - 9}" width="${bw}" height="18" rx="9" />
-        <text class="edge-badge-text" x="${midX}" y="${midY}">${labelText}</text>
-      `;
-      badge.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        state.graph.edges = state.graph.edges.filter((e) => e.id !== edge.id);
-        if (state.selectedEdgeId === edge.id) state.selectedEdgeId = null;
-        renderGraph();
-        markGraphChanged();
-      });
-      g.appendChild(badge);
+      if (mTotal * nTotal > 1) {
+        const labelText =
+          nTotal === 1 ? `${mTotal}` : mTotal === 1 ? `${nTotal}` : `${mTotal}×${nTotal}`;
+        const bw = labelText.length * 6.5 + 14;
+        const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        badge.setAttribute("class", "edge-badge");
+        badge.innerHTML = `
+          <rect class="edge-badge-bg" x="${midX - bw / 2}" y="${midY - 9}" width="${bw}" height="18" rx="9" />
+          <text class="edge-badge-text" x="${midX}" y="${midY}">${labelText}</text>
+        `;
+        badge.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          state.selectedEdgeId = edge.id;
+          state.selectedNodeIds.clear();
+          updateSelectionHighlights();
+          renderEdges();
+          renderInspector();
+        });
+        g.appendChild(badge);
+        appendDeleteBtn(midX + bw / 2 + 11, midY);
+      } else {
+        appendDeleteBtn(midX, midY);
+      }
     } else {
       let opColor = state.theme === "light" ? "#234e52" : "#81e6d9";
       if (srcNode.type === "neighborhood" || dstNode.type === "neighborhood") opColor = "#d69e2e";
@@ -1041,7 +1022,7 @@ function renderEdges() {
       });
       g.appendChild(hit);
 
-      addRewireHandles();
+      appendDeleteBtn(midX, midY);
     }
 
     edgeLayer.appendChild(g);
