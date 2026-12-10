@@ -388,7 +388,7 @@ input[type="text"]:focus {
 
 /* Main 3-column layout with resizable left panel */
 .workspace {
-  --left-panel-width: 228px;
+  --left-panel-width: 194px;
   flex: 1;
   display: grid;
   grid-template-columns: var(--left-panel-width) 6px 1fr 395px;
@@ -478,7 +478,24 @@ html[data-theme="light"] .pill-som  { background: #fefcbf; color: #744210; }
 html[data-theme="light"] .pill-hop  { background: #fff5f7; color: #702459; }
 html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
 
-.inspector { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; }
+.canvas-popover {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 20;
+  width: 224px;
+  max-height: calc(100% - 56px);
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+}
 .weight-value-pill {
   display: inline-flex;
   align-items: center;
@@ -970,18 +987,18 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   border: 2px solid var(--soma-border);
 }
 
-/* Single neuron (size 1): 1x circle (50x50px), inner sphere stays 26x26px */
+/* Single neuron (size 1): 45x45px circle (~20% smaller area), inner sphere 23x23px */
 .graph-node.node-circle.node-single {
-  width: 50px;
-  height: 50px;
+  width: 45px;
+  height: 45px;
   border-radius: 50%;
 }
 
-/* Bag of size N > 1: elongated circle 3x = 150px */
+/* Bag of size N > 1: 45x134px elongated (~20% smaller area) */
 .graph-node.node-circle.node-bag {
-  width: 50px;
-  height: 150px;
-  border-radius: 25px;
+  width: 45px;
+  height: 134px;
+  border-radius: 22.5px;
   box-shadow:
     0 0 0 2px var(--soma-ring-gap),
     0 0 0 3px var(--soma-border),
@@ -989,39 +1006,73 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
 }
 
 .circle-core {
-  width: 26px;
-  height: 26px;
+  width: 23px;
+  height: 23px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #a3bffa, #3b5998);
   border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
 .circle-count {
-  font-size: 17px;
+  font-size: 15.5px;
   font-weight: 800;
   color: var(--text);
   line-height: 1;
 }
 
-.circle-act {
-  font-size: 10px;
+.node-act-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  border-radius: 2px !important;
+  color: var(--muted) !important;
+  font-size: 9.5px !important;
   font-style: italic;
-  font-weight: 700;
-  color: var(--muted);
-  margin-top: 5px;
-  line-height: 1;
+  font-weight: 700 !important;
+  padding: 0 2px !important;
+  text-align: center;
+  text-align-last: center;
+  cursor: pointer;
+  max-width: 44px;
+  line-height: 1.25;
+}
+.node-act-select:hover,
+.node-act-select:focus {
+  background: var(--surface-input) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text) !important;
+}
+.node-bag .node-act-select {
+  margin-top: 4px;
 }
 
 .circle-top-caption {
   position: absolute;
-  bottom: calc(100% + 7px);
+  bottom: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--text);
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: text;
+  padding: 0 3px;
+  border-radius: 2px;
+}
+.circle-top-caption:hover,
+.node-editable-label:hover {
+  outline: 1px dashed var(--border-strong);
+}
+.inline-rename-input {
+  width: 84px !important;
+  padding: 1px 4px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  text-align: center;
+  border-radius: 2px !important;
 }
 
 .circle-bottom-controls {
@@ -1083,10 +1134,10 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   white-space: nowrap;
 }
 
-.soma-delete {
+.soma-delete,
+.soma-expand {
   position: absolute;
   top: -8px;
-  right: -8px;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -1105,13 +1156,45 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   transition: opacity 0.14s ease 0.25s, visibility 0s linear 0.39s, background 0.14s;
   z-index: 10;
 }
+.soma-delete { right: -8px; }
+.soma-expand { left: -8px; }
 .graph-node:hover .soma-delete,
-.soma-delete:hover {
+.soma-delete:hover,
+.graph-node:hover .soma-expand,
+.soma-expand:hover {
   opacity: 1;
   visibility: visible;
   transition: opacity 0.1s ease 0s, visibility 0s linear 0s, background 0.14s;
 }
 .soma-delete:hover { background: #9b2c2c; color: #ffffff; border-color: #e57373; }
+.soma-expand:hover { background: #2b6cb0; color: #ffffff; border-color: #63b3ed; }
+
+.floating-collapse-btn {
+  position: absolute;
+  pointer-events: auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--panel-alt);
+  border: 1.5px solid var(--focus);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transform: translate(-50%, -100%);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  z-index: 14;
+  transition: background 0.12s, transform 0.12s;
+}
+.floating-collapse-btn:hover {
+  background: #2b6cb0;
+  color: #ffffff;
+  transform: translate(-50%, -100%) scale(1.1);
+}
 
 .layer-stepper { display: flex; align-items: center; gap: 4px; }
 

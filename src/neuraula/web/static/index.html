@@ -86,14 +86,6 @@
       </div>
 
       <div class="panel-header section-divider">
-        <span>Inspector</span>
-        <span id="selection-count-tag" class="kind-tag hidden">0 sel</span>
-      </div>
-      <div id="inspector" class="inspector">
-        <p class="muted">Select an element or drag around multiple elements to inspect and edit.</p>
-      </div>
-
-      <div class="panel-header section-divider">
         <span>Dataset Cells</span>
         <span id="dataset-dim-tag" class="kind-tag">—</span>
       </div>
@@ -114,6 +106,8 @@
     <!-- Center Visual Node-Graph Canvas -->
     <section class="canvas-pane">
       <div id="error-banner" class="error-banner hidden"></div>
+      <div id="inspector" class="canvas-popover hidden"></div>
+      <span id="selection-count-tag" class="hidden"></span>
 
       <div class="canvas-toolbar">
         <label class="zoom-toggle-chip" title="Enable mouse wheel scroll to zoom on the node graph and metric charts">
@@ -144,7 +138,7 @@
       </div>
 
       <div class="canvas-footer">
-        <span>Drag empty area to lasso-select · Drag an occupied port to rewire · Hover any connection for × to delete · Control rules enter top/bottom edge</span>
+        <span>Left-drag empty area to lasso · Right-drag background to move all · Click name to rename · Hover connection for ×</span>
       </div>
     </section>
 

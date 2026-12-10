@@ -18,7 +18,7 @@ const state = {
   draftPathEl: null,
   nodeCounter: 1,
   theme: localStorage.getItem("neuraula_theme") || "dark",
-  leftPanelWidth: Number(localStorage.getItem("neuraula_left_panel_width")) || 228,
+  leftPanelWidth: Number(localStorage.getItem("neuraula_left_panel_width")) || 194,
   zoom: 1.0,
   scrollZoomEnabled: localStorage.getItem("neuraula_scroll_zoom") !== "false",
   chartViews: {},
@@ -142,7 +142,7 @@ function getThemeColors() {
 }
 
 function applyLeftPanelWidth(widthPx, persist = false) {
-  const clamped = Math.max(170, Math.min(420, Math.round(Number(widthPx) || 228)));
+  const clamped = Math.max(150, Math.min(420, Math.round(Number(widthPx) || 194)));
   state.leftPanelWidth = clamped;
   if (workspaceEl) {
     workspaceEl.style.setProperty("--left-panel-width", `${clamped}px`);
@@ -455,8 +455,45 @@ function renderDatasetCardPreview(node) {
   return tHtml;
 }
 
+function beginInlineRename(targetEl, node) {
+  if (!targetEl || targetEl.querySelector("input")) return;
+  const orig = node.label || "";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "inline-rename-input";
+  input.value = orig;
+  targetEl.textContent = "";
+  targetEl.appendChild(input);
+  input.focus();
+  input.select();
+
+  let done = false;
+  const commit = (save) => {
+    if (done) return;
+    done = true;
+    if (save) {
+      const next = input.value.trim();
+      if (next && next !== orig) {
+        node.label = next;
+        markGraphChanged();
+      }
+    }
+    renderGraph();
+  };
+
+  input.addEventListener("mousedown", (e) => e.stopPropagation());
+  input.addEventListener("click", (e) => e.stopPropagation());
+  input.addEventListener("blur", () => commit(true));
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") commit(true);
+    else if (e.key === "Escape") commit(false);
+  });
+}
+
 function renderGraph() {
   nodeLayer.innerHTML = "";
+  const actOptions = ["linear", "tanh", "sigmoid", "relu", "sign"];
 
   for (const node of state.graph.nodes) {
     const io = NODE_IO[node.type] || { hasIn: true, hasOut: true, label: "Block" };
@@ -470,7 +507,6 @@ function renderGraph() {
     );
 
     if (isNeuralType(node.type)) {
-      // Single unified Bag object: size 1 = 1.5x elongated circle with 26px inner sphere; size N = 3x elongated circle with count
       const count = getNodeUnits(node);
       const isBagMulti = count > 1;
       el.className = `graph-node node-circle ${isBagMulti ? "node-bag" : "node-single"}${
@@ -480,26 +516,35 @@ function renderGraph() {
       const actVal = getNodeActivityMean(node);
       const coreStyle = actVal != null ? activationStyle(actVal) : "";
       const actLabel = node.params?.activation || "tanh";
+      const actSelectHtml = `<select class="node-act-select" title="Activation function">${actOptions
+        .map((a) => `<option value="${a}" ${actLabel === a ? "selected" : ""}>${a}</option>`)
+        .join("")}</select>`;
       const r = node.params?.rows;
       const c = node.params?.cols;
       const shapeOnly = isBagMulti && r && c && r * c === count ? `${r}×${c}` : "";
 
-      // Non-redundant activation display: inside for N > 1 bags; outside only for N == 1 (which shows the inner sphere)
+      const expandBtnHtml =
+        isBagMulti && count <= 32
+          ? `<button class="soma-expand" title="Expand into ${count} individual neurons">+</button>`
+          : "";
+
       const innerHtml = isBagMulti
-        ? `<div class="circle-count">${count}</div><div class="circle-act">${escapeHtml(actLabel)}</div>`
+        ? `<div class="circle-count">${count}</div>${actSelectHtml}`
         : `<div class="circle-core" style="${coreStyle}"></div>`;
 
-      const bottomText = isBagMulti ? shapeOnly : actLabel;
-      const bottomCaptionHtml = bottomText
-        ? `<span class="circle-bottom-caption">${escapeHtml(bottomText)}</span>`
-        : "";
+      const bottomControlHtml = isBagMulti
+        ? shapeOnly
+          ? `<span class="circle-bottom-caption">${escapeHtml(shapeOnly)}</span>`
+          : ""
+        : actSelectHtml;
 
       el.innerHTML = `
+        ${expandBtnHtml}
         <button class="soma-delete" title="Delete neurons">&times;</button>
-        <div class="circle-top-caption">${escapeHtml(node.label || "Neurons")}</div>
+        <div class="circle-top-caption node-editable-label" title="Click to rename">${escapeHtml(node.label || "Neurons")}</div>
         ${innerHtml}
         <div class="circle-bottom-controls">
-          ${bottomCaptionHtml}
+          ${bottomControlHtml}
           <div class="layer-stepper">
             <button class="mini-btn" data-step-units="-1" title="Decrease neurons">−</button>
             <button class="mini-btn" data-step-units="1" title="Increase neurons">+</button>
@@ -512,7 +557,7 @@ function renderGraph() {
         <button class="soma-delete" title="Delete element">&times;</button>
         <span class="op-icon">${io.icon || "◈"}</span>
         <div class="op-text">
-          <span class="op-title">${escapeHtml(node.label || io.label)}</span>
+          <span class="op-title node-editable-label" title="Click to rename">${escapeHtml(node.label || io.label)}</span>
           <span class="op-sub">${escapeHtml(getOperatorSubtitle(node))}</span>
         </div>
       `;
@@ -523,7 +568,7 @@ function renderGraph() {
 
       el.innerHTML = `
         <div class="node-header type-${node.type}">
-          <span>${escapeHtml(node.label || io.label)}</span>
+          <span class="node-editable-label" title="Click to rename">${escapeHtml(node.label || io.label)}</span>
           <button class="node-delete" title="Delete block">&times;</button>
         </div>
         <div class="node-body">${body}</div>
@@ -611,6 +656,36 @@ function renderGraph() {
       });
     }
 
+    const expBtn = el.querySelector(".soma-expand");
+    if (expBtn) {
+      expBtn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      expBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        expandBagNode(node);
+      });
+    }
+
+    const actSel = el.querySelector(".node-act-select");
+    if (actSel) {
+      actSel.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      actSel.addEventListener("click", (ev) => ev.stopPropagation());
+      actSel.addEventListener("change", (ev) => {
+        ev.stopPropagation();
+        node.params.activation = actSel.value;
+        renderGraph();
+        markGraphChanged();
+      });
+    }
+
+    const lblEl = el.querySelector(".node-editable-label");
+    if (lblEl) {
+      lblEl.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      lblEl.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        beginInlineRename(lblEl, node);
+      });
+    }
+
     el.querySelectorAll("[data-step-units]").forEach((btn) => {
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -630,11 +705,16 @@ function renderGraph() {
     });
 
     el.addEventListener("mousedown", (ev) => {
+      if (ev.button === 2) return;
       if (
         ev.target.classList.contains("port") ||
         ev.target.classList.contains("node-delete") ||
         ev.target.classList.contains("soma-delete") ||
-        ev.target.classList.contains("mini-btn")
+        ev.target.classList.contains("soma-expand") ||
+        ev.target.classList.contains("mini-btn") ||
+        ev.target.classList.contains("node-act-select") ||
+        ev.target.classList.contains("node-editable-label") ||
+        ev.target.classList.contains("inline-rename-input")
       ) {
         return;
       }
@@ -643,6 +723,7 @@ function renderGraph() {
         if (state.selectedNodeIds.has(node.id)) state.selectedNodeIds.delete(node.id);
         else state.selectedNodeIds.add(node.id);
         updateSelectionHighlights();
+        renderFloatingCollapseButton();
         renderInspector();
       } else if (!state.selectedNodeIds.has(node.id)) {
         selectNodes([node.id]);
@@ -653,18 +734,51 @@ function renderGraph() {
     nodeLayer.appendChild(el);
   }
 
+  renderFloatingCollapseButton();
   updateSelectionTag();
   renderEdges();
 }
 
+function renderFloatingCollapseButton() {
+  nodeLayer.querySelectorAll(".floating-collapse-btn").forEach((el) => el.remove());
+  const neuralSel = state.graph.nodes.filter(
+    (n) => state.selectedNodeIds.has(n.id) && isNeuralType(n.type)
+  );
+  if (neuralSel.length < 2) return;
+
+  const totalUnits = neuralSel.reduce((acc, n) => acc + getNodeUnits(n), 0);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  for (const n of neuralSel) {
+    const b = getNodeBounds(n.id);
+    minX = Math.min(minX, b.x);
+    maxX = Math.max(maxX, b.x + b.w);
+    minY = Math.min(minY, b.y);
+  }
+
+  const btn = document.createElement("button");
+  btn.className = "floating-collapse-btn";
+  btn.textContent = "−";
+  btn.title = `Collapse ${neuralSel.length} selected neurons into 1 bag (${totalUnits})`;
+  btn.style.left = `${Math.round((minX + maxX) / 2)}px`;
+  btn.style.top = `${Math.max(26, Math.round(minY - 22))}px`;
+  btn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    collapseSelectedNeurons(neuralSel);
+  });
+  nodeLayer.appendChild(btn);
+}
+
 function getNodeBounds(nodeId) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
-  if (!node) return { x: 0, y: 0, w: 50, h: 50 };
+  if (!node) return { x: 0, y: 0, w: 45, h: 45 };
   const el = nodeLayer.querySelector(`[data-node-id="${nodeId}"]`);
   const isNeural = isNeuralType(node.type);
   const isDs = node.type === "dataset" || node.type === "pattern_bank";
-  const w = el ? el.offsetWidth : isNeural ? 50 : isDs ? 184 : 154;
-  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 150 : 50) : isDs ? 110 : 52;
+  const w = el ? el.offsetWidth : isNeural ? 45 : isDs ? 150 : 154;
+  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 134 : 45) : isDs ? 120 : 52;
   return { x: node.x, y: node.y, w, h };
 }
 
@@ -738,7 +852,7 @@ function getNeuronAnchors(nodeId, side, maxStrands = 8) {
   const count = getNodeUnits(node);
   if (isNeuralType(node.type) && count > 1) {
     const x = side === "out" ? b.x + b.w : b.x;
-    const capPad = 24;
+    const capPad = 21;
     const yStart = b.y + capPad;
     const yEnd = b.y + Math.max(capPad + 4, b.h - capPad);
     const strands = Math.min(count, maxStrands);
@@ -1064,6 +1178,7 @@ function updateSelectionHighlights() {
   nodeLayer.querySelectorAll(".graph-node").forEach((el) => {
     el.classList.toggle("selected", state.selectedNodeIds.has(el.dataset.nodeId));
   });
+  renderFloatingCollapseButton();
   updateSelectionTag();
 }
 
@@ -1106,6 +1221,7 @@ function startDragSelectedNodes(clickedNode, startEv) {
         domEl.style.top = `${n.y}px`;
       }
     }
+    renderFloatingCollapseButton();
     renderEdges();
   }
 
@@ -1594,124 +1710,73 @@ function renderInspector() {
     if (state.selectedEdgeId) {
       const edge = state.graph.edges.find((e) => e.id === state.selectedEdgeId);
       const info = getEdgeWeightInfo(edge);
-      let weightHtml = "";
-      if (info) {
-        weightHtml += `<p class="muted"><strong>${escapeHtml(info.srcName)} → ${escapeHtml(info.dstName)}</strong></p>`;
-        if (info.matrix) {
-          if (info.rows === 1 && info.cols === 1) {
-            const w = info.matrix[0][0];
-            const cls = w >= 0 ? "weight-pos" : "weight-neg";
-            const sign = w >= 0 ? "+" : "";
-            weightHtml += `<div class="weight-value-pill ${cls}">w = ${sign}${w.toFixed(4)}</div>`;
-          } else {
-            const flat = info.matrix.flat();
-            const wMin = Math.min(...flat);
-            const wMax = Math.max(...flat);
-            const maxR = Math.min(info.rows, 10);
-            const maxC = Math.min(info.cols, 10);
-            weightHtml += `<p class="muted">${info.rows}×${info.cols} weights · min ${wMin.toFixed(3)}, max ${wMax.toFixed(3)}</p>`;
-            weightHtml += `<div class="weight-matrix-wrap"><table class="weight-matrix-table"><thead><tr><th></th>`;
-            for (let j = 0; j < maxC; j++) weightHtml += `<th>${j + 1}</th>`;
-            if (info.cols > maxC) weightHtml += `<th>…</th>`;
-            weightHtml += `</tr></thead><tbody>`;
-            for (let i = 0; i < maxR; i++) {
-              weightHtml += `<tr><th>${i + 1}</th>`;
-              for (let j = 0; j < maxC; j++) {
-                const v = info.matrix[i][j];
-                weightHtml += `<td class="${v >= 0 ? "w-pos" : "w-neg"}">${v.toFixed(3)}</td>`;
-              }
-              if (info.cols > maxC) weightHtml += `<td>…</td>`;
-              weightHtml += `</tr>`;
-            }
-            if (info.rows > maxR) {
-              weightHtml += `<tr><th colspan="${maxC + 2}">… +${info.rows - maxR} rows</th></tr>`;
-            }
-            weightHtml += `</tbody></table></div>`;
-          }
-        } else if (info.reason) {
-          weightHtml += `<p class="muted">${escapeHtml(info.reason)}</p>`;
-        }
+      if (!info) {
+        inspectorEl.classList.add("hidden");
+        inspectorEl.innerHTML = "";
+        return;
       }
-      inspectorEl.innerHTML = `
-        ${weightHtml}
-        <button id="btn-del-edge" class="btn btn-danger btn-sm">Delete Connection</button>
-      `;
-      document.getElementById("btn-del-edge")?.addEventListener("click", () => {
-        state.graph.edges = state.graph.edges.filter((e) => e.id !== state.selectedEdgeId);
+      let weightHtml = `<div class="panel-header"><span>${escapeHtml(info.srcName)} → ${escapeHtml(info.dstName)}</span><button id="btn-close-pop" class="node-delete" title="Close">&times;</button></div>`;
+      if (info.matrix) {
+        if (info.rows === 1 && info.cols === 1) {
+          const w = info.matrix[0][0];
+          const cls = w >= 0 ? "weight-pos" : "weight-neg";
+          const sign = w >= 0 ? "+" : "";
+          weightHtml += `<div class="weight-value-pill ${cls}">w = ${sign}${w.toFixed(4)}</div>`;
+        } else {
+          const flat = info.matrix.flat();
+          const wMin = Math.min(...flat);
+          const wMax = Math.max(...flat);
+          const maxR = Math.min(info.rows, 10);
+          const maxC = Math.min(info.cols, 10);
+          weightHtml += `<p class="muted">${info.rows}×${info.cols} · min ${wMin.toFixed(3)}, max ${wMax.toFixed(3)}</p>`;
+          weightHtml += `<div class="weight-matrix-wrap"><table class="weight-matrix-table"><thead><tr><th></th>`;
+          for (let j = 0; j < maxC; j++) weightHtml += `<th>${j + 1}</th>`;
+          if (info.cols > maxC) weightHtml += `<th>…</th>`;
+          weightHtml += `</tr></thead><tbody>`;
+          for (let i = 0; i < maxR; i++) {
+            weightHtml += `<tr><th>${i + 1}</th>`;
+            for (let j = 0; j < maxC; j++) {
+              const v = info.matrix[i][j];
+              weightHtml += `<td class="${v >= 0 ? "w-pos" : "w-neg"}">${v.toFixed(3)}</td>`;
+            }
+            if (info.cols > maxC) weightHtml += `<td>…</td>`;
+            weightHtml += `</tr>`;
+          }
+          if (info.rows > maxR) {
+            weightHtml += `<tr><th colspan="${maxC + 2}">… +${info.rows - maxR} rows</th></tr>`;
+          }
+          weightHtml += `</tbody></table></div>`;
+        }
+      } else if (info.reason) {
+        weightHtml += `<p class="muted">${escapeHtml(info.reason)}</p>`;
+      }
+      inspectorEl.innerHTML = weightHtml;
+      inspectorEl.classList.remove("hidden");
+      document.getElementById("btn-close-pop")?.addEventListener("click", () => {
         state.selectedEdgeId = null;
-        renderGraph();
+        renderEdges();
         renderInspector();
-        markGraphChanged();
       });
       return;
     }
-    inspectorEl.innerHTML = `<p class="muted">Select an element or connection to inspect weights and parameters.</p>`;
+    inspectorEl.classList.add("hidden");
+    inspectorEl.innerHTML = "";
     return;
   }
 
-  if (selectedNodes.length > 1) {
-    const neuralSel = selectedNodes.filter((n) => isNeuralType(n.type));
-    const totalUnits = neuralSel.reduce((acc, n) => acc + getNodeUnits(n), 0);
-    let html = `<p class="muted"><strong>${selectedNodes.length} elements</strong> selected.</p>`;
-    if (neuralSel.length > 0) {
-      const sample = neuralSel[0];
-      const curUnits = getNodeUnits(sample);
-      const curAct = sample.params?.activation || "tanh";
-      html += `
-        <div class="field-row">
-          <div class="field">
-            <label>Neurons (N)</label>
-            <input type="number" id="batch-units" min="1" max="256" value="${curUnits}" />
-          </div>
-          <div class="field">
-            <label>Activation</label>
-            <select id="batch-act">
-              ${["linear", "tanh", "sigmoid", "relu", "sign"]
-                .map((a) => `<option value="${a}" ${curAct === a ? "selected" : ""}>${a}</option>`)
-                .join("")}
-            </select>
-          </div>
-        </div>
-      `;
-      if (neuralSel.length >= 2) {
-        html += `<button id="btn-collapse-bag" class="btn btn-secondary btn-sm">Collapse into 1 Bag (${totalUnits})</button>`;
-      }
-    }
-    html += `<button id="btn-batch-delete" class="btn btn-danger btn-sm">Delete Selected (${selectedNodes.length})</button>`;
-    inspectorEl.innerHTML = html;
-
-    document.getElementById("batch-units")?.addEventListener("input", (ev) => {
-      const u = Math.max(1, Number(ev.target.value) || 1);
-      neuralSel.forEach((n) => {
-        n.type = "neuron";
-        n.params.units = u;
-      });
-      renderGraph();
-      markGraphChanged();
-    });
-    document.getElementById("batch-act")?.addEventListener("change", (ev) => {
-      const a = ev.target.value;
-      neuralSel.forEach((n) => {
-        n.params.activation = a;
-      });
-      renderGraph();
-      markGraphChanged();
-    });
-    document.getElementById("btn-collapse-bag")?.addEventListener("click", () => {
-      collapseSelectedNeurons(neuralSel);
-    });
-    document.getElementById("btn-batch-delete")?.addEventListener("click", () => {
-      deleteNodes(selectedNodes.map((n) => n.id));
-    });
+  // Neurons and multi-selections are edited directly on the graph (no redundant inspector popover)
+  if (selectedNodes.length > 1 || isNeuralType(selectedNodes[0].type)) {
+    inspectorEl.classList.add("hidden");
+    inspectorEl.innerHTML = "";
     return;
   }
 
   const node = selectedNodes[0];
   const p = node.params;
   let fieldsHtml = `
-    <div class="field">
-      <label>Label</label>
-      <input type="text" id="inp-label" value="${escapeHtml(node.label || "")}" />
+    <div class="panel-header">
+      <span>${escapeHtml(node.label || NODE_IO[node.type]?.label || "Element")}</span>
+      <button id="btn-close-pop" class="node-delete" title="Close">&times;</button>
     </div>
   `;
 
@@ -1901,6 +1966,11 @@ function renderInspector() {
   }
 
   inspectorEl.innerHTML = fieldsHtml;
+  inspectorEl.classList.remove("hidden");
+
+  document.getElementById("btn-close-pop")?.addEventListener("click", () => {
+    inspectorEl.classList.add("hidden");
+  });
 
   const bind = (id, evName, fn) => {
     const el = document.getElementById(id);
@@ -3254,13 +3324,55 @@ async function init() {
 
   presetSelect.addEventListener("change", () => loadPreset(presetSelect.value));
 
+  function startPanAllNodes(startEv) {
+    const startPt = clientToStage(startEv.clientX, startEv.clientY);
+    const initialPos = state.graph.nodes.map((n) => ({ node: n, x: n.x, y: n.y }));
+    let moved = false;
+    document.body.style.cursor = "grabbing";
+
+    const onMove = (moveEv) => {
+      const pt = clientToStage(moveEv.clientX, moveEv.clientY);
+      const dx = pt.x - startPt.x;
+      const dy = pt.y - startPt.y;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) moved = true;
+      for (const item of initialPos) {
+        item.node.x = Math.round(item.x + dx);
+        item.node.y = Math.round(item.y + dy);
+        const el = nodeLayer.querySelector(`[data-node-id="${item.node.id}"]`);
+        if (el) {
+          el.style.left = `${item.node.x}px`;
+          el.style.top = `${item.node.y}px`;
+        }
+      }
+      renderFloatingCollapseButton();
+      renderEdges();
+    };
+
+    const onUp = () => {
+      document.body.style.cursor = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (moved) markGraphChanged();
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  graphCanvas.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+  });
+
   graphCanvas.addEventListener("mousedown", (ev) => {
-    if (
+    const isBackground =
       ev.target === graphCanvas ||
       ev.target === graphStageSizer ||
-      ev.target === graphStage
-    ) {
-      ev.preventDefault();
+      ev.target === graphStage;
+    if (!isBackground) return;
+    ev.preventDefault();
+    if (ev.button === 2) {
+      startPanAllNodes(ev);
+    } else if (ev.button === 0) {
       startFreehandLasso(ev);
     }
   });
