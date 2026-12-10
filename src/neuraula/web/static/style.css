@@ -386,13 +386,27 @@ input[type="text"]:focus {
 
 .toolbar-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 
-/* Main 3-column layout */
+/* Main 3-column layout with resizable left panel */
 .workspace {
+  --left-panel-width: 228px;
   flex: 1;
   display: grid;
-  grid-template-columns: 292px 1fr 395px;
+  grid-template-columns: var(--left-panel-width) 6px 1fr 395px;
   min-height: 0;
   background: var(--bg);
+}
+
+.panel-resizer {
+  width: 6px;
+  cursor: col-resize;
+  background: var(--border);
+  transition: background 0.14s;
+  position: relative;
+  z-index: 12;
+}
+.panel-resizer:hover,
+.panel-resizer.dragging {
+  background: var(--focus);
 }
 
 .palette,
@@ -404,7 +418,7 @@ input[type="text"]:focus {
   overflow-y: auto;
 }
 
-.palette { border-right: 1.5px solid var(--border); padding: 11px; gap: 9px; }
+.palette { padding: 9px; gap: 8px; }
 .viz-pane { border-left: 1.5px solid var(--border); padding: 11px; gap: 10px; }
 
 .panel-header {
@@ -690,6 +704,8 @@ html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
 .edge-group.edge-selected .edge-strand {
   stroke: var(--focus) !important;
   stroke-opacity: 1 !important;
+  stroke-width: 3.2px !important;
+  filter: drop-shadow(0 0 5px rgba(96, 165, 250, 0.85));
 }
 
 .edge-handle-group {
@@ -730,13 +746,16 @@ html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
 
 .edge-delete-btn {
   opacity: 0;
-  pointer-events: none;
-  cursor: pointer;
-  transition: opacity 0.14s;
-}
-.edge-group:hover .edge-delete-btn {
-  opacity: 1;
+  visibility: hidden;
   pointer-events: all;
+  cursor: pointer;
+  transition: opacity 0.14s ease 0.25s, visibility 0s linear 0.39s;
+}
+.edge-group:hover .edge-delete-btn,
+.edge-delete-btn:hover {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.1s ease 0s, visibility 0s linear 0s;
 }
 .edge-delete-bg {
   fill: var(--badge-bg);
@@ -787,8 +806,16 @@ html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
 .graph-node:active { cursor: grabbing; }
 
 .graph-node.selected {
-  border-color: var(--focus) !important;
-  box-shadow: 0 0 0 2.5px rgba(96, 165, 250, 0.45) !important;
+  border-color: #93c5fd !important;
+  box-shadow:
+    0 0 0 3.5px rgba(96, 165, 250, 0.95),
+    0 0 18px rgba(96, 165, 250, 0.72) !important;
+}
+html[data-theme="light"] .graph-node.selected {
+  border-color: #1d4ed8 !important;
+  box-shadow:
+    0 0 0 3.5px rgba(37, 99, 235, 0.92),
+    0 0 14px rgba(37, 99, 235, 0.45) !important;
 }
 
 .graph-node.drop-target {
@@ -1032,10 +1059,16 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transition: opacity 0.14s, background 0.14s;
+  visibility: hidden;
+  transition: opacity 0.14s ease 0.25s, visibility 0s linear 0.39s, background 0.14s;
   z-index: 10;
 }
-.graph-node:hover .soma-delete { opacity: 1; }
+.graph-node:hover .soma-delete,
+.soma-delete:hover {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.1s ease 0s, visibility 0s linear 0s, background 0.14s;
+}
 .soma-delete:hover { background: #9b2c2c; color: #ffffff; border-color: #e57373; }
 
 .layer-stepper { display: flex; align-items: center; gap: 4px; }

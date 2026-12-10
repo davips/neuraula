@@ -18,6 +18,7 @@ const state = {
   draftPathEl: null,
   nodeCounter: 1,
   theme: localStorage.getItem("neuraula_theme") || "dark",
+  leftPanelWidth: Number(localStorage.getItem("neuraula_left_panel_width")) || 228,
   zoom: 1.0,
   scrollZoomEnabled: localStorage.getItem("neuraula_scroll_zoom") !== "false",
   chartViews: {},
@@ -101,6 +102,8 @@ const btnZoomOut = document.getElementById("btn-zoom-out");
 const btnZoomReset = document.getElementById("btn-zoom-reset");
 
 const graphCanvas = document.getElementById("graph-canvas");
+const workspaceEl = document.querySelector(".workspace");
+const leftResizerEl = document.getElementById("left-resizer");
 const graphStageSizer = document.getElementById("graph-stage-sizer");
 const graphStage = document.getElementById("graph-stage");
 const edgeLayer = document.getElementById("edge-layer");
@@ -136,6 +139,21 @@ function getThemeColors() {
     neuronStroke: isLight ? "#0f172a" : "#f8fafc",
     dataScatter: isLight ? "rgba(15, 23, 42, 0.58)" : "rgba(226, 232, 240, 0.62)",
   };
+}
+
+function applyLeftPanelWidth(widthPx, persist = false) {
+  const clamped = Math.max(170, Math.min(420, Math.round(Number(widthPx) || 228)));
+  state.leftPanelWidth = clamped;
+  if (workspaceEl) {
+    workspaceEl.style.setProperty("--left-panel-width", `${clamped}px`);
+  }
+  if (persist && !state.auth.signedIn) {
+    try {
+      localStorage.setItem("neuraula_left_panel_width", String(clamped));
+    } catch (_e) {
+      // Ignore storage limits
+    }
+  }
 }
 
 function applyTheme(theme) {
@@ -933,13 +951,14 @@ function renderEdges() {
           let opacity = denseBus ? 0.42 : isFanIn || isFanOut ? 0.82 : 0.6;
           let width = isFanIn || isFanOut ? 1.9 : 1.45;
 
-          const rowW = wMat ? wMat[srcOffset + srcUnitIdx] : null;
+          const isSingleConnection = mTotal === 1 && nTotal === 1;
+          const rowW = isSingleConnection && wMat ? wMat[srcOffset + srcUnitIdx] : null;
           if (rowW && rowW[dstOffset + dstUnitIdx] != null) {
             const ws = weightVisualStyle(rowW[dstOffset + dstUnitIdx]);
             color = ws.color;
             opacity = ws.opacity;
             width = ws.width;
-          } else if (flatSom && flatSom[dstUnitIdx]) {
+          } else if (isSingleConnection && flatSom && flatSom[dstUnitIdx]) {
             const vec = flatSom[dstUnitIdx];
             const mag = Math.min(1, Math.hypot(...vec) / 1.7);
             opacity = 0.38 + 0.55 * mag;
@@ -2553,6 +2572,7 @@ function currentUiConfig() {
     theme: state.theme,
     zoom: state.zoom,
     scroll_zoom: state.scrollZoomEnabled,
+    left_panel_width: state.leftPanelWidth,
   };
 }
 
@@ -2728,6 +2748,9 @@ async function restoreProjectPayload(payload) {
 
   if (payload.ui_config) {
     if (payload.ui_config.theme) applyTheme(payload.ui_config.theme);
+    if (typeof payload.ui_config.left_panel_width === "number") {
+      applyLeftPanelWidth(payload.ui_config.left_panel_width, false);
+    }
     if (typeof payload.ui_config.scroll_zoom === "boolean") {
       state.scrollZoomEnabled = payload.ui_config.scroll_zoom;
       chkScrollZoom.checked = state.scrollZoomEnabled;
@@ -2883,7 +2906,30 @@ async function loadPreset(presetId) {
 
 async function init() {
   applyTheme(state.theme);
+  applyLeftPanelWidth(state.leftPanelWidth, false);
   chkScrollZoom.checked = state.scrollZoomEnabled;
+
+  if (leftResizerEl) {
+    leftResizerEl.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      leftResizerEl.classList.add("dragging");
+      document.body.style.cursor = "col-resize";
+      const onMove = (moveEv) => {
+        const rect = workspaceEl.getBoundingClientRect();
+        applyLeftPanelWidth(moveEv.clientX - rect.left, false);
+      };
+      const onUp = () => {
+        leftResizerEl.classList.remove("dragging");
+        document.body.style.cursor = "";
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        applyLeftPanelWidth(state.leftPanelWidth, true);
+        markGraphChanged();
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+  }
   graphStage.style.width = `${STAGE_WIDTH}px`;
   graphStage.style.height = `${STAGE_HEIGHT}px`;
   graphStageSizer.style.width = `${STAGE_WIDTH}px`;
