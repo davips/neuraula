@@ -769,11 +769,11 @@ html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
   box-shadow: 0 0 0 3.5px rgba(47, 133, 90, 0.55) !important;
 }
 
-/* Dataset Card Node with compact illustrative preview (width 244px < 1.7x 154px; max-height 168px < 3x 58px) */
+/* Dataset Card Node with compact illustrative preview */
 .graph-node.node-card { width: 154px; }
 .graph-node.node-card.node-dataset {
-  width: 244px;
-  max-height: 168px;
+  width: 184px;
+  max-height: 136px;
   overflow: visible;
 }
 
@@ -830,7 +830,7 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
 .node-ds-preview {
   width: 100%;
   border-collapse: collapse;
-  font-size: 10px;
+  font-size: 9.5px;
   font-variant-numeric: tabular-nums;
   background: var(--surface-input);
   border: 1px solid var(--border);
@@ -838,12 +838,12 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
 .node-ds-preview th,
 .node-ds-preview td {
   border: 1px solid var(--border);
-  padding: 1.5px 4px;
+  padding: 1px 3px;
   text-align: right;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 52px;
+  max-width: 38px;
 }
 .node-ds-preview th {
   background: var(--panel-alt);
@@ -871,11 +871,11 @@ html[data-theme="light"] .node-header.type-visualizer { background: #e8f1fa; col
   border: 2px solid var(--soma-border);
 }
 
-/* Bag of size 1: elongated circle 1.5x current 50px height = 75px, inner sphere stays 26x26px */
+/* Single neuron (size 1): 1x circle (50x50px), inner sphere stays 26x26px */
 .graph-node.node-circle.node-single {
   width: 50px;
-  height: 75px;
-  border-radius: 25px;
+  height: 50px;
+  border-radius: 50%;
 }
 
 /* Bag of size N > 1: elongated circle 3x = 150px */

@@ -641,12 +641,12 @@ function renderGraph() {
 
 function getNodeBounds(nodeId) {
   const node = state.graph.nodes.find((n) => n.id === nodeId);
-  if (!node) return { x: 0, y: 0, w: 50, h: 75 };
+  if (!node) return { x: 0, y: 0, w: 50, h: 50 };
   const el = nodeLayer.querySelector(`[data-node-id="${nodeId}"]`);
   const isNeural = isNeuralType(node.type);
   const isDs = node.type === "dataset" || node.type === "pattern_bank";
-  const w = el ? el.offsetWidth : isNeural ? 50 : isDs ? 244 : 154;
-  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 150 : 75) : isDs ? 120 : 52;
+  const w = el ? el.offsetWidth : isNeural ? 50 : isDs ? 184 : 154;
+  const h = el ? el.offsetHeight : isNeural ? (getNodeUnits(node) > 1 ? 150 : 50) : isDs ? 110 : 52;
   return { x: node.x, y: node.y, w, h };
 }
 
@@ -977,7 +977,14 @@ function renderEdges() {
 
       addRewireHandles();
 
-      const labelText = mTotal * nTotal > 1 ? `${mTotal}×${nTotal}` : "×";
+      const labelText =
+        mTotal * nTotal > 1
+          ? nTotal === 1
+            ? `${mTotal}`
+            : mTotal === 1
+              ? `${nTotal}`
+              : `${mTotal}×${nTotal}`
+          : "×";
       const bw = mTotal * nTotal > 1 ? labelText.length * 6.5 + 14 : 20;
       const badge = document.createElementNS("http://www.w3.org/2000/svg", "g");
       badge.setAttribute("class", "edge-badge");
