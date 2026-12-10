@@ -479,6 +479,48 @@ html[data-theme="light"] .pill-hop  { background: #fff5f7; color: #702459; }
 html[data-theme="light"] .pill-vis  { background: #ebf8ff; color: #2a4365; }
 
 .inspector { display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; }
+.weight-value-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 3px;
+  font-size: 13.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-input);
+}
+.weight-pos { color: #10b981; border-color: #10b981; }
+.weight-neg { color: #f43f5e; border-color: #f43f5e; }
+.weight-matrix-wrap {
+  max-height: 140px;
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  background: var(--surface-input);
+}
+.weight-matrix-table {
+  border-collapse: collapse;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  width: max-content;
+}
+.weight-matrix-table th,
+.weight-matrix-table td {
+  border: 1px solid var(--border);
+  padding: 2px 5px;
+  text-align: right;
+  white-space: nowrap;
+}
+.weight-matrix-table th {
+  background: var(--panel-alt);
+  color: var(--muted);
+  text-align: center;
+  font-weight: 700;
+}
+.weight-matrix-table td.w-pos { color: #10b981; font-weight: 700; }
+.weight-matrix-table td.w-neg { color: #f43f5e; font-weight: 700; }
 .field { display: flex; flex-direction: column; gap: 3px; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 

@@ -1409,14 +1409,231 @@ function addEdge(source, target) {
   return true;
 }
 
+function getEdgeWeightInfo(edge) {
+  if (!edge) return null;
+  const srcNode = state.graph.nodes.find((n) => n.id === edge.source);
+  const dstNode = state.graph.nodes.find((n) => n.id === edge.target);
+  if (!srcNode || !dstNode) return null;
+
+  const srcName = srcNode.label || NODE_IO[srcNode.type]?.label || srcNode.id;
+  const dstName = dstNode.label || NODE_IO[dstNode.type]?.label || dstNode.id;
+
+  const kind = state.sessionData?.kind;
+  const model = state.sessionData?.model;
+  if (!model) return { srcName, dstName, matrix: null, reason: "Click Build Graph to compute live weights." };
+
+  if (kind === "mlp" && Array.isArray(model.weights)) {
+    const srcIsDataset = srcNode.type === "dataset" || srcNode.type === "pattern_bank";
+    const srcIsNeural = isNeuralType(srcNode.type);
+    const dstIsNeural = isNeuralType(dstNode.type);
+    const layerMap = state.sessionData?.meta?.node_layer_map || null;
+    const offsetMap = state.sessionData?.meta?.node_unit_offset || {};
+    const srcIdx = layerMap
+      ? (Object.prototype.hasOwnProperty.call(layerMap, srcNode.id) ? layerMap[srcNode.id] : -1)
+      : (srcIsDataset ? 0 : srcIsNeural ? getLayerIndexInMlp(srcNode.id) : -1);
+    const dstIdx = layerMap
+      ? (Object.prototype.hasOwnProperty.call(layerMap, dstNode.id) ? layerMap[dstNode.id] : -1)
+      : (dstIsNeural ? getLayerIndexInMlp(dstNode.id) : -1);
+
+    if ((srcIsNeural || srcIsDataset) && dstIsNeural && srcIdx >= 0 && dstIdx === srcIdx + 1) {
+      const fullW = model.weights[srcIdx];
+      const mTotal = srcIsDataset ? getDatasetFeatureCount(srcNode) : getNodeUnits(srcNode);
+      const nTotal = getNodeUnits(dstNode);
+      const sOff = offsetMap[srcNode.id] ?? 0;
+      const dOff = offsetMap[dstNode.id] ?? 0;
+      if (fullW && fullW.length >= sOff + mTotal && (fullW[0]?.length ?? 0) >= dOff + nTotal) {
+        const sub = [];
+        for (let i = 0; i < mTotal; i++) {
+          sub.push(fullW[sOff + i].slice(dOff, dOff + nTotal));
+        }
+        return { srcName, dstName, matrix: sub, rows: mTotal, cols: nTotal };
+      }
+      return { srcName, dstName, matrix: null, reason: "Graph changed — click Build Graph to update weights." };
+    }
+    return { srcName, dstName, matrix: null, reason: "Data/control link (no trainable weight matrix)." };
+  }
+
+  if (kind === "kohonen" && Array.isArray(model.weights) && isNeuralType(dstNode.type)) {
+    const flat = model.weights.flat();
+    if (flat.length > 0 && Array.isArray(flat[0])) {
+      const dim = flat[0].length;
+      const sub = [];
+      for (let d = 0; d < dim; d++) {
+        sub.push(flat.map((v) => v[d]));
+      }
+      return { srcName, dstName, matrix: sub, rows: dim, cols: flat.length };
+    }
+  }
+
+  if (kind === "hopfield" && Array.isArray(model.weights) && edge.source === edge.target) {
+    return {
+      srcName,
+      dstName,
+      matrix: model.weights,
+      rows: model.weights.length,
+      cols: model.weights[0]?.length || 0,
+    };
+  }
+
+  return { srcName, dstName, matrix: null, reason: "No trainable weight on this link." };
+}
+
+function expandBagNode(node) {
+  const count = getNodeUnits(node);
+  if (count <= 1) return;
+  if (count > 32) {
+    showError("Cannot expand a bag larger than 32 neurons onto the canvas.");
+    return;
+  }
+  showError(null);
+
+  const act = node.params?.activation || "tanh";
+  const baseLabel = (node.label || "n").replace(/\s+$/, "");
+  const stepY = 82;
+  const centerY = node.y + 75;
+  const startY = Math.max(24, Math.round(centerY - ((count - 1) * stepY) / 2));
+
+  const newNodes = [];
+  for (let i = 0; i < count; i++) {
+    const id = `n${Date.now().toString(36)}_${state.nodeCounter++}`;
+    newNodes.push({
+      id,
+      type: "neuron",
+      label: `${baseLabel}${i + 1}`,
+      x: node.x,
+      y: startY + i * stepY,
+      params: { units: 1, activation: act },
+    });
+  }
+
+  const oldEdges = state.graph.edges.filter((e) => e.source === node.id || e.target === node.id);
+  const keptEdges = state.graph.edges.filter((e) => e.source !== node.id && e.target !== node.id);
+
+  state.graph.nodes = state.graph.nodes.filter((n) => n.id !== node.id).concat(newNodes);
+  state.graph.edges = keptEdges;
+
+  for (const e of oldEdges) {
+    if (e.source === node.id && e.target === node.id) {
+      for (const nn of newNodes) addEdge(nn.id, nn.id);
+    } else if (e.target === node.id) {
+      for (const nn of newNodes) addEdge(e.source, nn.id);
+    } else if (e.source === node.id) {
+      for (const nn of newNodes) addEdge(nn.id, e.target);
+    }
+  }
+
+  selectNodes(newNodes.map((n) => n.id));
+  renderGraph();
+  markGraphChanged();
+}
+
+function collapseSelectedNeurons(neuralNodes) {
+  if (!neuralNodes || neuralNodes.length < 2) return;
+  showError(null);
+
+  const selIds = new Set(neuralNodes.map((n) => n.id));
+  const totalUnits = neuralNodes.reduce((acc, n) => acc + getNodeUnits(n), 0);
+  const avgX = Math.round(neuralNodes.reduce((acc, n) => acc + n.x, 0) / neuralNodes.length);
+  const avgCenterY =
+    neuralNodes.reduce((acc, n) => acc + n.y + (getNodeUnits(n) > 1 ? 75 : 25), 0) /
+    neuralNodes.length;
+  const bagY = Math.max(24, Math.round(avgCenterY - 75));
+  const act = neuralNodes[0].params?.activation || "tanh";
+
+  // Derive a clean label (strip trailing digits if all share a common stem, else "Neurons")
+  const stems = neuralNodes.map((n) => (n.label || "").replace(/\d+$/, "").trim()).filter(Boolean);
+  const commonStem = stems.length === neuralNodes.length && new Set(stems).size === 1 ? stems[0] : "Neurons";
+
+  const bagId = `n${Date.now().toString(36)}_${state.nodeCounter++}`;
+  const bagNode = {
+    id: bagId,
+    type: "neuron",
+    label: commonStem || "Neurons",
+    x: avgX,
+    y: bagY,
+    params: { units: totalUnits, activation: act },
+  };
+
+  const extSources = new Set();
+  const extTargets = new Set();
+  let hasRecurrent = false;
+
+  const keptEdges = [];
+  for (const e of state.graph.edges) {
+    const srcIn = selIds.has(e.source);
+    const dstIn = selIds.has(e.target);
+    if (!srcIn && !dstIn) {
+      keptEdges.push(e);
+    } else if (!srcIn && dstIn) {
+      extSources.add(e.source);
+    } else if (srcIn && !dstIn) {
+      extTargets.add(e.target);
+    } else if (srcIn && dstIn) {
+      hasRecurrent = true;
+    }
+  }
+
+  state.graph.nodes = state.graph.nodes.filter((n) => !selIds.has(n.id));
+  state.graph.nodes.push(bagNode);
+  state.graph.edges = keptEdges;
+
+  for (const src of extSources) addEdge(src, bagId);
+  for (const dst of extTargets) addEdge(bagId, dst);
+  if (hasRecurrent) addEdge(bagId, bagId);
+
+  selectNodes([bagId]);
+  renderGraph();
+  markGraphChanged();
+}
+
 // ---------- Inspector (Uniform Neurons/Bags + Reusable Algorithmic Operators) ----------
 
 function renderInspector() {
   const selectedNodes = state.graph.nodes.filter((n) => state.selectedNodeIds.has(n.id));
   if (selectedNodes.length === 0) {
     if (state.selectedEdgeId) {
+      const edge = state.graph.edges.find((e) => e.id === state.selectedEdgeId);
+      const info = getEdgeWeightInfo(edge);
+      let weightHtml = "";
+      if (info) {
+        weightHtml += `<p class="muted"><strong>${escapeHtml(info.srcName)} → ${escapeHtml(info.dstName)}</strong></p>`;
+        if (info.matrix) {
+          if (info.rows === 1 && info.cols === 1) {
+            const w = info.matrix[0][0];
+            const cls = w >= 0 ? "weight-pos" : "weight-neg";
+            const sign = w >= 0 ? "+" : "";
+            weightHtml += `<div class="weight-value-pill ${cls}">w = ${sign}${w.toFixed(4)}</div>`;
+          } else {
+            const flat = info.matrix.flat();
+            const wMin = Math.min(...flat);
+            const wMax = Math.max(...flat);
+            const maxR = Math.min(info.rows, 10);
+            const maxC = Math.min(info.cols, 10);
+            weightHtml += `<p class="muted">${info.rows}×${info.cols} weights · min ${wMin.toFixed(3)}, max ${wMax.toFixed(3)}</p>`;
+            weightHtml += `<div class="weight-matrix-wrap"><table class="weight-matrix-table"><thead><tr><th></th>`;
+            for (let j = 0; j < maxC; j++) weightHtml += `<th>${j + 1}</th>`;
+            if (info.cols > maxC) weightHtml += `<th>…</th>`;
+            weightHtml += `</tr></thead><tbody>`;
+            for (let i = 0; i < maxR; i++) {
+              weightHtml += `<tr><th>${i + 1}</th>`;
+              for (let j = 0; j < maxC; j++) {
+                const v = info.matrix[i][j];
+                weightHtml += `<td class="${v >= 0 ? "w-pos" : "w-neg"}">${v.toFixed(3)}</td>`;
+              }
+              if (info.cols > maxC) weightHtml += `<td>…</td>`;
+              weightHtml += `</tr>`;
+            }
+            if (info.rows > maxR) {
+              weightHtml += `<tr><th colspan="${maxC + 2}">… +${info.rows - maxR} rows</th></tr>`;
+            }
+            weightHtml += `</tbody></table></div>`;
+          }
+        } else if (info.reason) {
+          weightHtml += `<p class="muted">${escapeHtml(info.reason)}</p>`;
+        }
+      }
       inspectorEl.innerHTML = `
-        <p class="muted">Connection selected. Drag either ● tip handle to rewire, or remove below.</p>
+        ${weightHtml}
         <button id="btn-del-edge" class="btn btn-danger btn-sm">Delete Connection</button>
       `;
       document.getElementById("btn-del-edge")?.addEventListener("click", () => {
@@ -1428,13 +1645,14 @@ function renderInspector() {
       });
       return;
     }
-    inspectorEl.innerHTML = `<p class="muted">Select a block or drag around multiple bags to inspect and edit.</p>`;
+    inspectorEl.innerHTML = `<p class="muted">Select an element or connection to inspect weights and parameters.</p>`;
     return;
   }
 
   if (selectedNodes.length > 1) {
     const neuralSel = selectedNodes.filter((n) => isNeuralType(n.type));
-    let html = `<p class="muted"><strong>${selectedNodes.length} blocks</strong> selected.</p>`;
+    const totalUnits = neuralSel.reduce((acc, n) => acc + getNodeUnits(n), 0);
+    let html = `<p class="muted"><strong>${selectedNodes.length} elements</strong> selected.</p>`;
     if (neuralSel.length > 0) {
       const sample = neuralSel[0];
       const curUnits = getNodeUnits(sample);
@@ -1455,6 +1673,9 @@ function renderInspector() {
           </div>
         </div>
       `;
+      if (neuralSel.length >= 2) {
+        html += `<button id="btn-collapse-bag" class="btn btn-secondary btn-sm">Collapse into 1 Bag (${totalUnits})</button>`;
+      }
     }
     html += `<button id="btn-batch-delete" class="btn btn-danger btn-sm">Delete Selected (${selectedNodes.length})</button>`;
     inspectorEl.innerHTML = html;
@@ -1475,6 +1696,9 @@ function renderInspector() {
       });
       renderGraph();
       markGraphChanged();
+    });
+    document.getElementById("btn-collapse-bag")?.addEventListener("click", () => {
+      collapseSelectedNeurons(neuralSel);
     });
     document.getElementById("btn-batch-delete")?.addEventListener("click", () => {
       deleteNodes(selectedNodes.map((n) => n.id));
@@ -1584,6 +1808,13 @@ function renderInspector() {
       `;
     }
     const hasLoop = state.graph.edges.some((e) => e.source === node.id && e.target === node.id);
+    if (units > 1) {
+      fieldsHtml += `
+        <button id="btn-expand-bag" class="btn btn-secondary btn-sm" ${units > 32 ? 'disabled title="Only bags up to 32 neurons can be expanded"' : ""}>
+          Expand into ${units} Neurons
+        </button>
+      `;
+    }
     fieldsHtml += `
       <button id="btn-toggle-loop" class="btn btn-ghost btn-sm">
         ${hasLoop ? "Remove Recurrent Feedback Loop" : "Add Recurrent Feedback Loop (↻)"}
@@ -1749,6 +1980,10 @@ function renderInspector() {
   bind("inp-loss", "change", (v) => (p.loss = v));
   bind("inp-lr", "input", (v) => (p.learning_rate = Number(v) || 0.1));
   bind("inp-mom", "input", (v) => (p.momentum = Number(v) || 0));
+
+  document.getElementById("btn-expand-bag")?.addEventListener("click", () => {
+    expandBagNode(node);
+  });
 
   document.getElementById("btn-toggle-loop")?.addEventListener("click", () => {
     const existing = state.graph.edges.find((e) => e.source === node.id && e.target === node.id);
@@ -1935,6 +2170,7 @@ async function buildGraph() {
     setStatus(`Ready · ${data.kind.toUpperCase()}`, "ok");
     renderGraph();
     renderVisualization(data);
+    if (state.selectedEdgeId) renderInspector();
   } catch (err) {
     showError(err.message);
     setStatus("Build Error", "warn");
@@ -1958,6 +2194,7 @@ async function stepOnce() {
     state.sessionData = data;
     renderGraph();
     renderVisualization(data);
+    if (state.selectedEdgeId) renderInspector();
   } catch (err) {
     stopPlayback();
     showError(err.message);
@@ -1999,6 +2236,7 @@ async function resetSession() {
     state.chartViews = {};
     renderGraph();
     renderVisualization(data);
+    if (state.selectedEdgeId) renderInspector();
   } catch (err) {
     showError(err.message);
   }
